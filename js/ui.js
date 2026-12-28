@@ -1,238 +1,230 @@
-// 畫面動畫：分頁列鏡片、按鈕亮光、面板長出來／拖曳關閉、提示條、對話框、清單補位。
-// 規則見 docs/design-ios27.md；彈簧計算在 motion.js。
+// 畫面動畫：做法比照記帳 App（kakeibo）——穩、不彈跳、只動位置，內容不半透明（遮罩、提示條、對話框例外）。
+// 時間和曲線一律讀 css/style.css 最上面的 --dur／--dur-s／--dur-l／--dur-tab／--ease／--ease-tab；
+// 手機開「減少動態效果」時這些變數變成 0.2 秒，而且不位移、不縮放（只淡化）。規則見 docs/design-ios27.md。
 
-import { SPRINGS, stepSpring, isSettled, springCurve, cssLinear, indexAt, rubberBand, shouldDismiss } from './motion.js';
+import { bezier, fadeOutAt, fadeInAt, rubberBand, shouldDismiss } from './motion.js';
 
 export const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/* ---------- 彈簧曲線（給 CSS 和 Web Animations 用） ---------- */
+const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+/** CSS 變數（秒）→ 毫秒 */
+const ms = (n, fallback = 0.38) => (parseFloat(cssv(n)) || fallback) * 1000;
+const EASE = () => cssv('--ease') || 'ease';
+const NOOP = { finished: Promise.resolve(), cancel() {}, finish() {} };
+const anim = (el, frames, opts) => (el && el.animate ? el.animate(frames, opts) : NOOP);
+const done = (a) => a.finished.then(() => {}, () => {});
 
-const FALLBACK = {
-  bouncy: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-  smooth: 'cubic-bezier(0.2, 0.9, 0.3, 1)',
-  snappy: 'cubic-bezier(0.3, 1.3, 0.5, 1)',
-  follow: 'cubic-bezier(0.2, 0.9, 0.3, 1)',
-  lens: 'cubic-bezier(0.34, 1.3, 0.64, 1)',
-};
-const supportsLinear = !!(window.CSS && CSS.supports && CSS.supports('transition-timing-function', 'linear(0, 1)'));
-
-export const CURVES = {};
-for (const [name, params] of Object.entries(SPRINGS)) {
-  const c = springCurve(params);
-  CURVES[name] = { duration: c.duration, easing: supportsLinear ? cssLinear(c.points) : FALLBACK[name] };
-  document.documentElement.style.setProperty(`--${name}`, CURVES[name].easing);
-  document.documentElement.style.setProperty(`--${name}-ms`, `${c.duration}ms`);
+/** 複製一份畫面（拿掉 id，避免跟真的重複）。 */
+function cloneQuiet(node) {
+  const k = node.cloneNode(true);
+  k.removeAttribute('id');
+  k.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+  k.removeAttribute('data-key');
+  k.querySelectorAll('[data-key]').forEach((e) => e.removeAttribute('data-key'));
+  return k;
 }
 
-const opacityOnly = (frames) => frames.map((f) => ({ opacity: f.opacity ?? 1 }));
+/* ---------- 按鈕：按下縮小變暗（純 CSS :active，見 style.css） ---------- */
 
-/** 播放動畫；「減少動態效果」時只淡入淡出。 */
-export function play(el, frames, curve = 'smooth', opts = {}) {
-  if (!el || !el.animate) return { finished: Promise.resolve(), cancel() {} };
-  if (reduceMotion()) return el.animate(opacityOnly(frames), { duration: 150, fill: opts.fill });
-  const c = CURVES[curve] || {};
-  return el.animate(frames, {
-    duration: opts.duration ?? c.duration,
-    easing: opts.easing ?? c.easing,
-    delay: opts.delay || 0,
-    fill: opts.fill,
+export function installPress() {
+  // iPhone Safari 要有 touchstart 監聽，:active 才會出現
+  document.addEventListener('touchstart', () => {}, { passive: true });
+  // 分段按鈕被點之後，亮塊滑到新的位置（app.js 的點擊先處理完才輪到這裡）
+  document.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('.seg')) segFx(document);
   });
 }
 
-/* ---------- 用程式驅動的彈簧（鏡片位置等） ---------- */
+/* ---------- 分段按鈕：選中的亮塊從舊位置滑到新位置 ---------- */
 
-function springValue(initial, params, onUpdate, eps = 0.01) {
-  let s = { x: initial, v: 0 };
-  let target = initial;
-  let p = params;
-  let raf = 0;
-  let last = 0;
-  const tick = (now) => {
-    const dt = last ? (now - last) / 1000 : 1 / 60;
-    last = now;
-    s = stepSpring(s, target, dt, p);
-    if (isSettled(s, target, eps)) {
-      s = { x: target, v: 0 };
-      raf = 0;
-      last = 0;
-      onUpdate();
-      return;
+const segPos = new Map();
+const segKey = (seg) => {
+  const b = seg.querySelector('button[data-seg]');
+  return `${b ? b.dataset.seg : ''}:${seg.querySelectorAll(':scope > button').length}`;
+};
+
+/** fresh：剛出現的畫面（換分頁、開面板），亮塊直接放好不滑動。 */
+export function segFx(root, { fresh = false } = {}) {
+  root.querySelectorAll('.seg').forEach((seg) => {
+    if (seg.closest('.pushold, .xfold')) return;
+    const on = seg.querySelector(':scope > button.on');
+    if (!on) return;
+    let ind = seg.querySelector(':scope > .segi');
+    if (!ind) {
+      ind = document.createElement('span');
+      ind.className = 'segi';
+      ind.setAttribute('aria-hidden', 'true');
+      seg.prepend(ind);
     }
-    onUpdate();
-    raf = requestAnimationFrame(tick);
-  };
-  return {
-    get value() { return s.x; },
-    to(t, np = p) {
-      target = t;
-      p = np;
-      if (reduceMotion()) {
-        cancelAnimationFrame(raf);
-        raf = 0;
-        s = { x: t, v: 0 };
-        onUpdate();
-        return;
-      }
-      if (!raf) { last = 0; raf = requestAnimationFrame(tick); }
-    },
-  };
+    seg.classList.add('hasi');
+    const key = segKey(seg);
+    const x = on.offsetLeft;
+    const w = on.offsetWidth;
+    const prev = fresh ? null : segPos.get(key);
+    segPos.set(key, { x, w, v: on.dataset.val });
+    ind.style.width = `${w}px`;
+    if (prev && prev.v !== on.dataset.val && !reduceMotion()) {
+      ind.style.transition = 'none';
+      ind.style.transform = `translateX(${prev.x}px) scaleX(${prev.w / w})`;
+      void ind.offsetWidth;
+      ind.style.transition = '';
+      ind.style.transform = `translateX(${x}px)`;
+    } else {
+      ind.style.transition = 'none';
+      ind.style.transform = `translateX(${x}px)`;
+      void ind.offsetWidth;
+      ind.style.transition = '';
+    }
+  });
 }
 
-/* ---------- 按鈕：按下縮小、亮光從手指位置散開 ---------- */
-
-const PRESSABLE = '.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner';
-let lastPress = null;
-
-export function installPressGlow() {
-  document.addEventListener('pointerdown', (e) => {
-    const any = e.target.closest('button, [data-action]');
-    lastPress = any ? { el: any, time: performance.now() } : null;
-    const el = e.target.closest(PRESSABLE);
-    if (!el || el.disabled) return;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty('--px', `${e.clientX - r.left}px`);
-    el.style.setProperty('--py', `${e.clientY - r.top}px`);
-    el.classList.add('pressing');
-    const up = () => {
-      el.classList.remove('pressing');
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-    };
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-  }, { capture: true, passive: true });
-}
-
-/** 剛剛按的那顆按鈕（面板要從它長出來）。 */
-export function lastPressed() {
-  if (!lastPress || performance.now() - lastPress.time > 1500 || !lastPress.el.isConnected) return null;
-  return lastPress.el;
-}
-
-/* ---------- 下方分頁列：鏡片、按住浮起、拖曳、捲動縮小 ---------- */
-
-const TAB_W = 86;
-const TAB_PAD = 4;
-const LENS_W = 94;
+/* ---------- 下方分頁列：點一下切換，亮塊滑過去 ---------- */
 
 export function installTabBar(nav, { getIndex, onSelect }) {
   const tabs = [...nav.querySelectorAll('.tab')];
   const lens = nav.querySelector('.tab-lens');
-  const center = (i) => TAB_PAD + TAB_W * i + TAB_W / 2;
-  const apply = () => {
-    lens.style.transform = `translateX(${x.value - LENS_W / 2}px) scale(${lensScale.value})`;
-    nav.style.transform = `translateX(-50%) scale(${barScale.value})`;
-  };
-  const x = springValue(center(getIndex()), SPRINGS.lens, () => apply(), 0.05);
-  const lensScale = springValue(1, SPRINGS.snappy, () => apply(), 0.0005);
-  const barScale = springValue(1, SPRINGS.snappy, () => apply(), 0.0005);
-  apply();
-
-  const localX = (clientX) => {
-    const r = nav.getBoundingClientRect();
-    return (clientX - r.left) / (r.width / nav.offsetWidth);
-  };
-  const markHover = (i) => tabs.forEach((t, k) => t.classList.toggle('hover', k === i));
-
-  let drag = null;
-  nav.addEventListener('pointerdown', (e) => {
-    if (nav.classList.contains('mini')) setMini(false);
-    const i = indexAt(localX(e.clientX), TAB_PAD, TAB_W, tabs.length);
-    drag = { id: e.pointerId };
-    nav.setPointerCapture(e.pointerId);
-    nav.classList.add('pressed');
-    lensScale.to(1.12, SPRINGS.snappy);
-    barScale.to(1.03, SPRINGS.snappy);
-    x.to(center(i), SPRINGS.follow);
-    markHover(i);
-  });
-  nav.addEventListener('pointermove', (e) => {
-    if (!drag || drag.id !== e.pointerId) return;
-    const lx = Math.max(center(0), Math.min(center(tabs.length - 1), localX(e.clientX)));
-    x.to(lx, SPRINGS.follow);
-    markHover(indexAt(localX(e.clientX), TAB_PAD, TAB_W, tabs.length));
-  });
-  const finish = (e, cancelled) => {
-    if (!drag || drag.id !== e.pointerId) return;
-    drag = null;
-    const i = cancelled ? getIndex() : indexAt(localX(e.clientX), TAB_PAD, TAB_W, tabs.length);
-    nav.classList.remove('pressed');
-    markHover(-1);
-    lensScale.to(1, SPRINGS.bouncy);
-    barScale.to(1, SPRINGS.bouncy);
-    x.to(center(i), SPRINGS.lens); // 落定時輕輕晃一下
-    if (!cancelled && i !== getIndex()) onSelect(i);
-  };
-  nav.addEventListener('pointerup', (e) => finish(e, false));
-  nav.addEventListener('pointercancel', (e) => finish(e, true));
-  // 鍵盤（Tab 鍵＋Enter）也能切換
+  let first = true;
   nav.addEventListener('click', (e) => {
-    if (e.detail !== 0) return;
     const t = e.target.closest('.tab');
-    if (t) onSelect(tabs.indexOf(t));
+    if (!t) return;
+    const i = tabs.indexOf(t);
+    if (i !== getIndex()) onSelect(i);
   });
-
-  // 往下捲動時縮小，往上捲恢復
-  let lastY = window.scrollY;
-  const setMini = (on) => {
-    nav.classList.toggle('mini', on);
-    document.body.classList.toggle('tabs-mini', on);
-  };
-  window.addEventListener('scroll', () => {
-    const y = window.scrollY;
-    const d = y - lastY;
-    if (y > 60 && d > 4) setMini(true);
-    else if (d < -4 || y < 20) setMini(false);
-    lastY = y;
-  }, { passive: true });
-
   return {
-    sync() { tabs.forEach((t, k) => t.classList.toggle('on', k === getIndex())); if (!drag) x.to(center(getIndex()), SPRINGS.lens); },
-    expand() { setMini(false); },
+    sync() {
+      const i = getIndex();
+      tabs.forEach((t, k) => t.classList.toggle('on', k === i));
+      const t = tabs[i];
+      const x = t.offsetLeft + (t.offsetWidth - lens.offsetWidth) / 2;
+      if (first) lens.style.transition = 'none';
+      lens.style.transform = `translateX(${x}px)`;
+      if (first) { void lens.offsetWidth; lens.style.transition = ''; first = false; }
+    },
   };
 }
 
-/* ---------- 面板：從按鈕長出來、縮回去、往下拖關閉 ---------- */
+/* ---------- 換分頁：整頁從旁邊推入、舊頁同步推出（兩頁並排移動、不重疊、不淡化） ---------- */
 
-function morphFrames(panel, origin) {
-  const p = panel.getBoundingClientRect();
-  const o = origin.getBoundingClientRect();
-  const dx = o.left + o.width / 2 - (p.left + p.width / 2);
-  const dy = o.top + o.height / 2 - (p.top + p.height / 2);
-  const sx = Math.max(o.width / p.width, 0.08);
-  const sy = Math.max(o.height / p.height, 0.05);
-  return { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0.5 };
+let pushCur = null;
+
+/** sign：-1 舊頁往左推出（新頁從右邊進來），+1 相反。update 負責換成新頁。 */
+export function pushPage(main, update, sign) {
+  if (pushCur) pushCur.finish();
+  if (!main.children.length || document.hidden || reduceMotion()) { update(); return; }
+  const r = main.getBoundingClientRect(); // 已經含捲動位置
+  // 舊頁：照目前畫面的樣子複製一份，固定在畫面上
+  const old = document.createElement('div');
+  old.className = 'pushold';
+  old.setAttribute('aria-hidden', 'true');
+  old.inert = true;
+  old.style.left = `${r.left}px`;
+  old.style.width = `${r.width}px`;
+  const inner = document.createElement('div');
+  const cs = getComputedStyle(main);
+  inner.style.cssText = `transform:translateY(${r.top}px);padding:${cs.paddingTop} ${cs.paddingRight} 0 ${cs.paddingLeft}`;
+  for (const c of main.children) inner.append(cloneQuiet(c));
+  old.append(inner);
+  update();
+  document.body.append(old);
+  const W = r.width;
+  const o = { duration: ms('--dur-tab', 0.52), easing: cssv('--ease-tab') || 'ease-in-out' };
+  const as = [
+    anim(old, [{ transform: 'translateX(0)' }, { transform: `translateX(${sign * W}px)` }], { ...o, fill: 'forwards' }),
+    ...[...main.children].map((c) => anim(c, [{ transform: `translateX(${-sign * W}px)` }, { transform: 'translateX(0)' }], o)),
+  ];
+  let fin = false;
+  const finish = () => { if (fin) return; fin = true; old.remove(); if (pushCur === s) pushCur = null; };
+  const s = { finish: () => { as.forEach((a) => { try { a.finish(); } catch (e) { /* 已結束 */ } }); finish(); } };
+  pushCur = s;
+  Promise.all(as.map(done)).then(finish);
+  setTimeout(finish, o.duration + 300); // 保險：動畫被打斷也一定收尾
 }
 
-export function sheetIn(panel, backdrop, origin) {
-  play(backdrop, [{ opacity: 0 }, { opacity: 1 }], 'smooth', { duration: 260, easing: 'ease-out' });
-  const from = origin ? morphFrames(panel, origin) : { transform: 'translateY(105%)', opacity: 1 };
-  play(panel, [from, { transform: 'none', opacity: 1 }], 'smooth');
-  // 內容稍晚淡入，避免被拉扁的樣子
-  panel.querySelectorAll('.sheet-head, .sheet-body').forEach((el) => {
-    play(el, [{ opacity: 0 }, { opacity: 1 }], 'smooth', { duration: 220, delay: origin ? 90 : 0, easing: 'ease-out', fill: 'backwards' });
-  });
+/* ---------- 同一頁換內容（篩選切換）：新舊錯開交叉淡化＋稍微橫移 ---------- */
+
+let xfCur = null;
+
+/** 把 box 換成新內容：update 之後用 getNew() 找到新的那一塊。sign：-1 往左、+1 往右。 */
+export function crossfade(box, oldEl, update, getNew, sign) {
+  if (xfCur) xfCur.finish();
+  if (!oldEl || document.hidden) { update(); return; }
+  const top = oldEl.offsetTop;
+  const old = document.createElement('div');
+  old.className = 'xfold';
+  old.setAttribute('aria-hidden', 'true');
+  old.inert = true;
+  old.append(cloneQuiet(oldEl));
+  update();
+  const nw = getNew();
+  if (!nw) return;
+  old.style.top = `${top}px`;
+  box.append(old);
+  box.classList.add('xfing');
+  nw.classList.add('xfn');
+  const W = box.clientWidth;
+  const mv = reduceMotion() ? 0 : 1;
+  const e = bezier(EASE());
+  const kOld = [];
+  const kNew = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    const p = e(t);
+    kOld.push({ offset: t, opacity: fadeOutAt(t), transform: `translateX(${mv * sign * 0.35 * W * p}px)` });
+    kNew.push({ offset: t, opacity: fadeInAt(t), transform: `translateX(${mv * -sign * 0.35 * W * (1 - p)}px)` });
+  }
+  const D = ms('--dur-l', 0.45);
+  const as = [
+    anim(old.firstChild, kOld, { duration: D, easing: 'linear', fill: 'forwards' }),
+    anim(nw, kNew, { duration: D, easing: 'linear' }),
+  ];
+  let fin = false;
+  const finish = () => {
+    if (fin) return;
+    fin = true;
+    old.remove();
+    nw.classList.remove('xfn');
+    box.classList.remove('xfing');
+    if (xfCur === s) xfCur = null;
+  };
+  const s = { finish: () => { as.forEach((a) => { try { a.finish(); } catch (err) { /* 已結束 */ } }); finish(); } };
+  xfCur = s;
+  Promise.all(as.map(done)).then(finish);
+  setTimeout(finish, D + 300);
 }
 
+/* ---------- 面板：從下面滑上來、往下拖關閉 ---------- */
+
+export function sheetIn(panel, backdrop) {
+  const mv = reduceMotion() ? 0 : 1;
+  anim(backdrop, [{ opacity: 0 }, { opacity: 1 }], { duration: ms('--dur-s', 0.28), easing: EASE() });
+  const from = mv ? { transform: 'translateY(100%)' } : { opacity: 0 };
+  const to = mv ? { transform: 'translateY(0)' } : { opacity: 1 };
+  anim(panel, [from, to], { duration: ms('--dur-l', 0.45), easing: EASE() });
+}
+
+/** 面板開著換下一步：新內容淡入、往上移一點（舊內容直接換掉）。 */
 export function sheetSwap(panel) {
   const body = panel.querySelector('.sheet-body');
-  play(body, [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], 'smooth', { duration: 260 });
+  const mv = reduceMotion() ? 0 : 1;
+  anim(body, [{ opacity: 0, transform: `translateY(${10 * mv}px)` }, { opacity: 1, transform: 'translateY(0)' }], { duration: ms('--dur', 0.38), easing: EASE() });
 }
 
-export function sheetOut(panel, backdrop, origin) {
-  const current = getComputedStyle(panel).transform;
-  const start = { transform: current === 'none' ? 'none' : current, opacity: 1 };
-  const to = origin ? { ...morphFrames(panel, origin), opacity: 0 } : { transform: 'translateY(110%)', opacity: 1 };
-  play(backdrop, [{ opacity: 1 }, { opacity: 0 }], 'smooth', { duration: 220, easing: 'ease-in', fill: 'forwards' });
-  return play(panel, [start, to], 'smooth', { duration: Math.round(CURVES.smooth.duration * 0.6), fill: 'forwards' }).finished.catch(() => {});
+export function sheetOut(panel, backdrop) {
+  const mv = reduceMotion() ? 0 : 1;
+  const cur = getComputedStyle(panel).transform;
+  const start = cur === 'none' ? 'translateY(0)' : cur;
+  const D = ms('--dur', 0.38);
+  anim(backdrop, [{ opacity: getComputedStyle(backdrop).opacity }, { opacity: 0 }], { duration: D, easing: EASE(), fill: 'forwards' });
+  const frames = mv ? [{ transform: start }, { transform: 'translateY(100%)' }] : [{ opacity: 1 }, { opacity: 0 }];
+  return done(anim(panel, frames, { duration: D, easing: EASE(), fill: 'forwards' }));
 }
 
-/** 抓住上方把手往下拖可以關掉面板。 */
+/** 抓住上方把手往下拖可以關掉面板；拖不夠遠就滑回原位（不彈跳）。 */
 export function attachSheetDrag(panel, handle, backdrop, onDismiss) {
   let start = null;
   handle.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
-    start = { y: e.clientY, t: performance.now(), lastY: e.clientY, lastT: performance.now(), v: 0 };
+    start = { y: e.clientY, lastY: e.clientY, lastT: performance.now(), v: 0 };
     handle.setPointerCapture(e.pointerId);
     panel.getAnimations().forEach((a) => a.cancel());
   });
@@ -251,47 +243,50 @@ export function attachSheetDrag(panel, handle, backdrop, onDismiss) {
     const dy = e.clientY - start.y;
     const v = start.v;
     start = null;
-    if (shouldDismiss(dy, v)) {
-      onDismiss(true);
-      return;
-    }
-    const from = panel.style.transform;
+    if (shouldDismiss(dy, v)) { onDismiss(true); return; }
+    const from = panel.style.transform || 'translateY(0)';
+    const op = backdrop.style.opacity || '1';
     panel.style.transform = '';
     backdrop.style.opacity = '';
-    play(panel, [{ transform: from }, { transform: 'none' }], 'bouncy');
+    const o = { duration: ms('--dur-s', 0.28), easing: EASE() };
+    anim(panel, [{ transform: from }, { transform: 'translateY(0)' }], o);
+    anim(backdrop, [{ opacity: op }, { opacity: 1 }], o);
   };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
 }
 
-/* ---------- 提示條、對話框 ---------- */
+/* ---------- 提示條：從下面滑上來；對話框：淡入、從稍大縮回原尺寸 ---------- */
 
 export function toastIn(el, replacing) {
-  if (replacing) return play(el, [{ transform: 'translateX(-50%) scale(0.96)' }, { transform: 'translateX(-50%) scale(1)' }], 'snappy');
-  return play(el, [
-    { transform: 'translateX(-50%) translateY(28px) scale(0.9)', opacity: 0 },
-    { transform: 'translateX(-50%) translateY(0) scale(1)', opacity: 1 },
-  ], 'bouncy');
+  if (replacing) return NOOP; // 已經開著：只換文字
+  const mv = reduceMotion() ? 0 : 1;
+  const frames = mv
+    ? [{ transform: 'translateX(-50%) translateY(200%)' }, { transform: 'translateX(-50%) translateY(0)' }]
+    : [{ opacity: 0 }, { opacity: 1 }];
+  return anim(el, frames, { duration: ms('--dur', 0.38), easing: EASE() });
 }
 
 export function toastOut(el) {
-  return play(el, [
-    { transform: 'translateX(-50%) translateY(0) scale(1)', opacity: 1 },
-    { transform: 'translateX(-50%) translateY(16px) scale(0.96)', opacity: 0 },
-  ], 'smooth', { duration: 180, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+  const mv = reduceMotion() ? 0 : 1;
+  const frames = mv
+    ? [{ transform: 'translateX(-50%) translateY(0)' }, { transform: 'translateX(-50%) translateY(200%)' }]
+    : [{ opacity: 1 }, { opacity: 0 }];
+  return done(anim(el, frames, { duration: ms('--dur-s', 0.28), easing: EASE(), fill: 'forwards' }));
 }
 
 export function dialogIn(wrap, card) {
-  play(wrap, [{ opacity: 0 }, { opacity: 1 }], 'smooth', { duration: 200, easing: 'ease-out' });
-  play(card, [{ transform: 'scale(1.12)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], 'bouncy');
+  const mv = reduceMotion() ? 0 : 1;
+  const o = { duration: ms('--dur-s', 0.28), easing: EASE() };
+  anim(wrap, [{ opacity: 0 }, { opacity: 1 }], o);
+  anim(card, [{ opacity: 0, transform: `scale(${1 + 0.04 * mv})` }, { opacity: 1, transform: 'scale(1)' }], o);
 }
 
-export function dialogOut(wrap, card) {
-  play(card, [{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(0.95)', opacity: 0 }], 'smooth', { duration: 150, easing: 'ease-in', fill: 'forwards' });
-  return play(wrap, [{ opacity: 1 }, { opacity: 0 }], 'smooth', { duration: 170, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+export function dialogOut(wrap) {
+  return done(anim(wrap, [{ opacity: 1 }, { opacity: 0 }], { duration: ms('--dur-s', 0.28), easing: EASE(), fill: 'forwards' }));
 }
 
-/* ---------- 清單：卡片消失、補位、長回來（FLIP） ---------- */
+/* ---------- 清單：卡片收起、其他卡片滑到新位置、新卡片出現 ---------- */
 
 export function captureLayout(root) {
   const m = new Map();
@@ -300,34 +295,31 @@ export function captureLayout(root) {
 }
 
 export function playLayout(root, before) {
-  if (reduceMotion()) return;
+  const mv = reduceMotion() ? 0 : 1;
+  const o = { duration: ms('--dur-s', 0.28), easing: EASE() };
   root.querySelectorAll('[data-key]').forEach((el) => {
     const old = before.get(el.dataset.key);
-    const r = el.getBoundingClientRect();
     if (!old) {
-      play(el, [{ opacity: 0, transform: 'scale(0.92)' }, { opacity: 1, transform: 'none' }], 'bouncy');
+      anim(el, [{ opacity: 0, transform: `translateY(${-6 * mv}px)` }, { opacity: 1, transform: 'translateY(0)' }], o);
       return;
     }
+    if (!mv) return;
+    const r = el.getBoundingClientRect();
     const dx = old.left - r.left;
     const dy = old.top - r.top;
     if (Math.abs(dx) + Math.abs(dy) < 1) return;
-    play(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], 'smooth');
+    anim(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { ...o, duration: ms('--dur', 0.38) });
   });
 }
 
-/** 卡片縮小、變透明、高度收起來，下面的自然往上補。 */
+/** 卡片高度收起來（整塊不透明），下面的自然往上補。 */
 export function collapseOut(el) {
   if (!el || reduceMotion()) return Promise.resolve();
   const cs = getComputedStyle(el);
   const gap = parseFloat(getComputedStyle(el.parentElement).rowGap) || 0;
   el.style.overflow = 'hidden';
-  return el.animate([
-    { height: `${el.offsetHeight}px`, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginBottom: '0px', opacity: 1, transform: 'scale(1)' },
-    { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: `${-gap}px`, opacity: 0, transform: 'scale(0.9)' },
-  ], { duration: 280, easing: 'cubic-bezier(0.3, 0, 0.2, 1)', fill: 'forwards' }).finished.catch(() => {});
-}
-
-/** 換分頁時，新頁面淡入並往上移一點。 */
-export function pageIn(main) {
-  play(main, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 'smooth', { duration: 260 });
+  return done(anim(el, [
+    { height: `${el.offsetHeight}px`, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginBottom: '0px' },
+    { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: `${-gap}px` },
+  ], { duration: ms('--dur-s', 0.28), easing: EASE(), fill: 'forwards' }));
 }

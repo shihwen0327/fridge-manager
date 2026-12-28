@@ -6,7 +6,7 @@ iPhone 用的冰箱庫存管理網頁 App，用來減少食材放到壞、重複
 - 用 GitHub Pages 開啟，可以加到 iPhone 主畫面，離線也能用
 - 資料只存在手機裡（不會上傳到任何地方）
 - 日期一律用日本時間計算
-- 外觀和動畫仿 iOS 27 的 Liquid Glass（液態玻璃）風格：分頁鏡片可以拖、面板從按鈕長出來、卡片消失會補位。自動跟著 iPhone 切換深色模式；開「降低透明度」「減少動態效果」時會自動調整。設計規則見 [docs/design-ios27.md](docs/design-ios27.md)
+- 外觀和動畫仿 iOS 27 的 Liquid Glass（液態玻璃）風格：動畫比照記帳 App（穩、不彈跳）：換分頁整頁左右推、選中的亮塊滑過去、卡片消失會補位。自動跟著 iPhone 切換深色模式；開「降低透明度」「減少動態效果」時會自動調整。設計規則見 [docs/design-ios27.md](docs/design-ios27.md)
 
 ## 三個頁面
 
@@ -68,8 +68,8 @@ node tools/make-icons.mjs # 重新產生主畫面圖示
 | `js/date.js` | 日本時間的日期計算 |
 | `js/defaults.js` | 預設常買品項和各種設定值 |
 | `js/storage.js` | 存在手機、匯出、匯入 |
-| `js/motion.js` | 彈簧動畫的計算，有自動測試 |
-| `js/ui.js` | 畫面動畫（分頁列、按鈕、面板、提示條、卡片） |
+| `js/motion.js` | 動畫曲線和交叉淡化的計算，有自動測試 |
+| `js/ui.js` | 畫面動畫（換分頁、分段亮塊、面板、提示條、卡片） |
 | `docs/design-ios27.md` | 設計提示詞：仿 iOS 27 的尺寸、動畫、玻璃規則 |
 | `sw.js` | 離線功能 |
 | `manifest.webmanifest` | 加到主畫面用的設定 |
