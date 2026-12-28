@@ -34,6 +34,13 @@
   --rim-lo: rgba(255, 255, 255, 0.45);   /* 玻璃邊緣反光（右下） */
   --top-hi: inset 0 1px 0 rgba(255, 255, 255, 0.6);
   --seg-on: var(--card);
+  /* 冰箱動畫 */
+  --fridge-body: linear-gradient(180deg, #d9e0e7, #c3ccd6);
+  --fridge-door: linear-gradient(135deg, #fbfdff 0%, #eef3f7 55%, #e2e9ef 100%);
+  --fridge-inside: linear-gradient(180deg, #f2faff, #e3f1fa);
+  --freezer-inside: linear-gradient(180deg, #e4f3ff, #cfe7fa);
+  --fridge-shelf: rgba(140, 175, 200, 0.55);
+  --fridge-handle: #b5c0ca;
   --lens: rgba(120, 120, 128, 0.16);       /* 分頁鏡片 */
 
   --tabs-h: 62px;
@@ -68,6 +75,12 @@
     --top-hi: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     --lens: rgba(255, 255, 255, 0.12);
     --seg-on: rgba(255, 255, 255, 0.16);   /* 分段按鈕亮塊（同記帳 App 深色） */
+    --fridge-body: linear-gradient(180deg, #3b4148, #2b3036);
+    --fridge-door: linear-gradient(135deg, #565d66 0%, #464c54 55%, #3a3f46 100%);
+    --fridge-inside: linear-gradient(180deg, #1f2e38, #182630);
+    --freezer-inside: linear-gradient(180deg, #1c3142, #152838);
+    --fridge-shelf: rgba(120, 160, 190, 0.35);
+    --fridge-handle: #7d8792;
       }
 }
 
@@ -182,7 +195,8 @@ main {
 .card { background: var(--card); border-radius: var(--r-card); padding: 6px 14px 14px; position: relative; overflow: hidden; }
 .card.expired { background: linear-gradient(var(--red-bg), var(--red-bg)), var(--card); }
 .card.soon { background: linear-gradient(var(--orange-bg), var(--orange-bg)), var(--card); }
-.card-main { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 10px 2px; }
+.card-main { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: none; background: transparent; padding: 10px 2px; }
+.card-text { flex: 1; min-width: 0; }
 .card-main { --press: .02; }
 .card-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 20px; font-weight: 600; }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; align-self: center; }
@@ -330,6 +344,101 @@ textarea:focus { outline: 2px solid var(--tint); }
 .mini-stepper button { width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--fill); color: var(--tint); font-size: 20px; padding: 0; }
 .mini-stepper span[data-rqv] { min-width: 20px; text-align: center; font-weight: 600; }
 
+/* 食材的 Q 版圖（js/art.js） */
+.art { display: block; flex: none; }
+.art-card { width: 52px; height: 52px; }
+.art-big { width: 46px; height: 46px; margin-bottom: 2px; }
+.art-row { width: 38px; height: 38px; }
+.art-detail { width: 112px; height: 112px; }
+.big { min-height: 118px; }
+
+/* 冰箱頁：冰箱／清單切換 */
+.seg-mode { margin: 6px 0 12px; }
+
+/* ---------- 冰箱動畫 ---------- */
+.scene { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 10px; align-items: end; }
+.fridge-box {
+  background: var(--fridge-body); border-radius: 28px; padding: 8px 8px 14px; display: flex; flex-direction: column; gap: 6px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.08); position: relative;
+}
+.fridge-box::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -6px; height: 8px; border-radius: 0 0 6px 6px; background: var(--fridge-handle); z-index: -1; }
+.zone { position: relative; border-radius: 22px; }
+
+/* 冷藏：門往左邊打開（3D 轉動） */
+.zone-fridge { perspective: 900px; }
+.zone-inside {
+  min-height: 200px; border-radius: 22px; padding: 34px 8px 10px; background: var(--fridge-inside);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.12); position: relative;
+  transition: padding-left var(--dur-l) var(--ease);
+}
+.zone-fridge.open .zone-inside { padding-left: 44px; }
+.door-panel > * { transition: opacity var(--dur-s) var(--ease); }
+.zone-fridge.open .door-panel > * { opacity: 0; }
+.zone-close {
+  position: absolute; top: 6px; right: 8px; min-height: 26px; padding: 0 10px; border: none; border-radius: 13px;
+  background: rgba(120, 120, 128, 0.2); font-size: 12px; font-weight: 600; color: var(--text);
+}
+.door {
+  position: absolute; inset: 0; border: none; background: none; padding: 0; border-radius: 22px; --press: .02;
+}
+.door-panel {
+  position: absolute; inset: 0; border-radius: 22px; background: var(--fridge-door);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 2px 6px rgba(0, 0, 0, 0.12);
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 0 16px;
+  transform-origin: left center; transform: rotateY(0deg); backface-visibility: hidden;
+  transition: transform var(--dur-l) var(--ease), box-shadow var(--dur-l) var(--ease);
+}
+.zone-fridge.open .door { pointer-events: none; }
+.zone-fridge.open .door-panel { transform: rotateY(calc(-82deg * var(--mv))); box-shadow: 10px 0 24px rgba(0, 0, 0, 0.28); }
+.handle { position: absolute; right: 12px; top: 28%; width: 7px; height: 44%; border-radius: 4px; background: var(--fridge-handle); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.door-label { font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: 0.1em; }
+.magnet { display: inline-block; padding: 3px 10px; border-radius: 10px; font-size: 13px; font-weight: 700; background: var(--card); color: var(--text); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15); }
+.magnet.warn { background: var(--orange-dot); color: #fff; }
+.magnet.warn.expired { background: var(--red); }
+
+/* 冷凍：抽屜往下拉出來（上面的托盤長出來） */
+.tray { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-l) var(--ease); }
+.zone-freezer.open .tray { grid-template-rows: 1fr; }
+.tray-in { overflow: hidden; min-height: 0; border-radius: 22px 22px 0 0; background: var(--freezer-inside); box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.12); }
+.tray-in > * { margin: 0; padding: 12px 8px 8px; }
+.drawer {
+  position: relative; width: 100%; min-height: 96px; border: none; border-radius: 22px; background: var(--fridge-door); --press: .02;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 2px 6px rgba(0, 0, 0, 0.12);
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 14px 16px 10px;
+  transition: border-radius var(--dur-l) var(--ease);
+}
+.zone-freezer.open .drawer { border-radius: 0 0 22px 22px; }
+.handle-h { position: absolute; top: 10px; left: 50%; width: 40%; height: 7px; margin-left: -20%; border-radius: 4px; background: var(--fridge-handle); }
+
+/* 冰箱裡的層架和食材 */
+.shelf {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 4px 2px;
+  background-image: repeating-linear-gradient(to bottom, transparent 0 73px, var(--fridge-shelf) 73px 76px, transparent 76px 78px);
+}
+.zone-empty { text-align: center; color: var(--muted); font-size: 13px; padding: 40px 0; margin: 0; }
+.food {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 100%; min-height: 74px;
+  border: none; background: none; padding: 4px 0 2px; border-radius: 14px; --press: .1;
+}
+.food .art { width: 44px; height: 44px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.18)); }
+.food-name { max-width: 100%; font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.food-tag { position: absolute; top: 0; right: 0; padding: 1px 5px; border-radius: 8px; font-size: 10px; font-weight: 700; color: #fff; background: var(--red); }
+.food-tag.soon { background: var(--orange-dot); }
+
+/* 常溫：冰箱旁邊的籃子 */
+.basket-zone { display: flex; flex-direction: column; align-items: center; }
+.basket-items { display: flex; flex-direction: column; width: 100%; margin-bottom: -4px; position: relative; z-index: 1; }
+.basket { width: 100%; }
+.basket svg { display: block; width: 100%; height: auto; }
+.zone-label { margin-top: 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+
+/* 點食材打開的面板 */
+.food-detail { display: flex; align-items: center; gap: 16px; margin: 4px 0 14px; }
+.food-info { display: flex; flex-direction: column; gap: 4px; font-size: 17px; }
+.food-days { font-size: 15px; color: var(--muted); }
+.food-days.expired { color: var(--red); font-weight: 700; }
+.food-days.soon { color: var(--orange); font-weight: 700; }
+
 /* 換分頁時滑走的舊頁（照原樣複製，固定在畫面上） */
 .pushold { position: fixed; top: 0; bottom: 0; z-index: 4; pointer-events: none; overflow: hidden; }
 /* 篩選切換時滑走的舊清單（疊在原位置，跟新清單並排左右推；超出畫面的部分被 main 剪掉） */
@@ -339,4 +448,5 @@ textarea:focus { outline: 2px solid var(--tint); }
 @media (prefers-reduced-motion: reduce) {
   :root { --mv: 0; --dur: .2s; --dur-s: .2s; --dur-l: .2s; --dur-tab: .2s; }
   .segi, .tab-lens { transition: none !important; }
+  .zone-fridge.open .door-panel { visibility: hidden; }
 }

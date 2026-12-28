@@ -73,6 +73,12 @@ export function installPress() {
   document.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('.seg')) segFx(document);
   });
+  // 轉橫、分割畫面等螢幕大小改變時，亮塊重新對到選中的按鈕
+  let rz = 0;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(rz);
+    rz = requestAnimationFrame(() => segFx(document, { fresh: true }));
+  });
 }
 
 /* ---------- 分段按鈕：選中的亮塊從舊位置滑到新位置 ---------- */
@@ -343,4 +349,22 @@ export function collapseOut(el) {
     { height: `${el.offsetHeight}px`, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginBottom: '0px' },
     { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: `${-gap}px` },
   ], { duration: ms('--dur-s', 0.28), easing: EASE(), fill: 'forwards' }));
+}
+
+/* ---------- 冰箱動畫：開門時食材一個個出現、用完／丟掉時縮小消失 ---------- */
+
+/** 門打開時，裡面的食材依序淡入、往上浮一點（一個接一個，間隔 30ms）。 */
+export function revealItems(zone) {
+  const mv = reduceMotion() ? 0 : 1;
+  zone.querySelectorAll('.food').forEach((el, k) => {
+    anim(el, [{ opacity: 0, transform: `translateY(${8 * mv}px)` }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: ms('--dur', 0.38), easing: EASE(), delay: 120 * mv + Math.min(k, 12) * 30 * mv, fill: 'backwards' });
+  });
+}
+
+/** 食材縮小、淡出（用完、丟掉的時候）。 */
+export function popOut(el) {
+  if (!el || reduceMotion()) return Promise.resolve();
+  return done(anim(el, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(0.5)' }],
+    { duration: ms('--dur-s', 0.28), easing: EASE(), fill: 'forwards' }));
 }

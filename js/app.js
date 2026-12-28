@@ -6,6 +6,7 @@ import * as L from './logic.js';
 import { loadState, saveState, askPersist, exportBackup, readBackupFile } from './storage.js';
 import * as UI from './ui.js';
 import { pushSign } from './motion.js';
+import { foodArt } from './art.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const today = () => todayJST();
@@ -16,6 +17,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 let state = loadState();
 let view = 'fridge';
 let filter = 'all';
+// 冰箱頁的樣子：scene＝冰箱動畫、list＝卡片清單（記在手機上，下次打開一樣）
+const MODE_KEY = 'fridge-manager-mode';
+let fridgeMode = localStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'scene';
+const openZones = new Set(); // 哪些門開著（fridge／freezer）
 let editingPresets = false;
 let swError = null;
 
@@ -243,9 +248,10 @@ function renderFridge() {
       const u = L.urgency(i.expiry, today());
       return `<li class="card ${u}" data-key="${i.id}">
         <button type="button" class="card-main" data-action="edit-item" data-id="${i.id}">
-          <span class="card-title">${u !== 'ok' ? `<span class="dot ${u}"></span>` : ''}${esc(i.name)}
+          ${foodArt(i.name, i.category, 'art art-card')}
+          <span class="card-text"><span class="card-title">${u !== 'ok' ? `<span class="dot ${u}"></span>` : ''}${esc(i.name)}
             <span class="muted">${esc(i.qty)}${esc(i.unit)}・${locLabel(i.location)}</span></span>
-          <span class="card-days">${daysText(i.expiry)}</span>
+          <span class="card-days">${daysText(i.expiry)}</span></span>
         </button>
         <div class="card-btns">
           <button type="button" class="btn btn-primary" data-action="used" data-id="${i.id}">用完</button>
@@ -257,8 +263,109 @@ function renderFridge() {
   return `<header class="top"><h1>冰箱</h1>
       <button type="button" class="icon-btn" data-action="settings" aria-label="設定與備份"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
     ${backupBanner()}
+    ${seg('mode', [{ id: 'scene', label: '🧊 冰箱' }, { id: 'list', label: '📋 清單' }], fridgeMode).replace('class="seg"', 'class="seg seg-mode"')}
+    <div class="fridge-body">${fridgeMode === 'scene' ? renderScene() : `
     ${seg('filter', filters, filter).replace('class="seg"', 'class="seg seg-filter"')}
-    <ul class="list">${list}</ul>`;
+    <ul class="list">${list}</ul>`}</div>`;
+}
+
+/* ---------- 冰箱動畫：上冷藏（開門）、下冷凍（拉抽屜）、旁邊常溫籃子 ---------- */
+
+function dayTag(expiry) {
+  const d = L.daysLeft(expiry, today());
+  return d < 0 ? '過期' : d === 0 ? '今天' : `${d}天`;
+}
+
+function foodToken(i) {
+  const u = L.urgency(i.expiry, today());
+  return `<button type="button" class="food ${u}" data-action="food" data-id="${i.id}" data-key="${i.id}"
+    aria-label="${esc(i.name)}，${daysText(i.expiry)}">${foodArt(i.name, i.category)}
+    <span class="food-name">${esc(i.name)}</span>${u !== 'ok' ? `<span class="food-tag ${u}">${dayTag(i.expiry)}</span>` : ''}</button>`;
+}
+
+/** 門上的磁鐵：幾樣、幾樣快過期。 */
+function zoneMagnet(items) {
+  const count = (u) => items.filter((i) => L.urgency(i.expiry, today()) === u).length;
+  const expired = count('expired');
+  const soon = count('soon');
+  return `<span class="magnet">${items.length ? `${items.length} 樣` : '空的'}</span>`
+    + (expired ? `<span class="magnet warn expired">⚠️ ${expired} 過期</span>` : '')
+    + (soon ? `<span class="magnet warn">${soon} 快過期</span>` : '');
+}
+
+function zoneShelf(items, emptyText) {
+  return items.length ? `<div class="shelf">${items.map(foodToken).join('')}</div>` : `<p class="zone-empty">${emptyText}</p>`;
+}
+
+function renderScene() {
+  const inZone = (z) => L.visibleInventory(state.inventory, z);
+  const fr = inZone('fridge');
+  const fz = inZone('freezer');
+  const rm = inZone('room');
+  const isOpen = (z) => openZones.has(z);
+  return `<div class="scene">
+    <div class="fridge-box">
+      <section class="zone zone-fridge ${isOpen('fridge') ? 'open' : ''}" data-zone="fridge">
+        <div class="zone-inside">
+          <button type="button" class="zone-close" data-action="toggle-zone" data-zone="fridge">關門</button>
+          ${zoneShelf(fr, '冷藏室空空的')}
+        </div>
+        <button type="button" class="door" data-action="toggle-zone" data-zone="fridge" aria-expanded="${isOpen('fridge')}"
+          aria-label="冷藏室，${fr.length} 樣，點一下打開"><span class="door-panel">
+          <span class="door-label">冷藏</span>${zoneMagnet(fr)}<span class="handle"></span></span></button>
+      </section>
+      <section class="zone zone-freezer ${isOpen('freezer') ? 'open' : ''}" data-zone="freezer">
+        <div class="tray"><div class="tray-in">${zoneShelf(fz, '冷凍庫空空的')}</div></div>
+        <button type="button" class="drawer" data-action="toggle-zone" data-zone="freezer" aria-expanded="${isOpen('freezer')}"
+          aria-label="冷凍庫，${fz.length} 樣，點一下${isOpen('freezer') ? '收起' : '拉開'}"><span class="handle-h"></span>
+          <span class="door-label">冷凍${isOpen('freezer') ? '・點一下收起' : ''}</span>${zoneMagnet(fz)}</button>
+      </section>
+    </div>
+    <section class="basket-zone" data-zone="room">
+      <div class="basket-items">${rm.map(foodToken).join('')}</div>
+      <div class="basket" aria-hidden="true"><svg viewBox="0 0 96 60"><path d="M4 8h88l-10 48q-1 4-5 4h-58q-4 0-5-4z" fill="#d9a066" stroke="#7a4f2a" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M10 22h76M14 38h68M30 8l4 52M48 8v52M66 8l-4 52" stroke="#a8743f" stroke-width="2" fill="none"/>
+        <rect x="2" y="4" width="92" height="9" rx="4.5" fill="#c98b4f" stroke="#7a4f2a" stroke-width="2.4"/></svg></div>
+      <span class="zone-label">常溫${rm.length ? `・${rm.length} 樣` : ''}</span>
+    </section>
+  </div>
+  <p class="note">點冰箱門打開，點食材可以選用完或丟掉。</p>`;
+}
+
+/** 開門／關門（只改畫面上的樣子，不重畫，門的動畫才會順）。 */
+function toggleZone(zone) {
+  const el = $(`.zone[data-zone="${zone}"]`);
+  if (!el) return;
+  const open = !openZones.has(zone);
+  if (open) openZones.add(zone); else openZones.delete(zone);
+  el.classList.toggle('open', open);
+  const btn = $('.door, .drawer', el);
+  btn.setAttribute('aria-expanded', String(open));
+  if (zone === 'freezer') {
+    $('.door-label', btn).textContent = open ? '冷凍・點一下收起' : '冷凍';
+  }
+  if (open) UI.revealItems(el);
+}
+
+/** 點冰箱裡的食材：大圖＋用完／丟掉／修改。 */
+function openFoodSheet(id) {
+  const i = state.inventory.find((x) => x.id === id);
+  if (!i) return;
+  const u = L.urgency(i.expiry, today());
+  openSheet(i.name, `<div class="food-detail">${foodArt(i.name, i.category, 'art art-detail')}
+      <div class="food-info"><b>${esc(i.qty)}${esc(i.unit)}・${locLabel(i.location)}</b>
+        <span class="food-days ${u}">${daysText(i.expiry)}</span></div></div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" data-food="used">用完</button>
+      <button type="button" class="btn" data-food="discarded">丟掉</button>
+    </div>
+    <button type="button" class="btn btn-wide" data-food="edit">修改數量、期限、位置</button>`, (e) => {
+    const b = e.target.closest('[data-food]');
+    if (!b) return;
+    if (b.dataset.food === 'edit') { openItemEditor(id); return; }
+    closeSheet();
+    finishItem(id, b.dataset.food);
+  });
 }
 
 /* ================= 加入頁 ================= */
@@ -272,7 +379,7 @@ function renderAdd() {
     <button type="button" class="text-btn" data-action="toggle-edit">${editingPresets ? '完成' : '✏️ 編輯'}</button></header>`;
   if (editingPresets) {
     const rows = state.presets.map((p, idx) => `<li class="row" data-key="${p.id}">
-      <div class="row-text"><b>${esc(p.name)}</b><span class="muted">${presetSummary(p)}</span></div>
+      ${foodArt(p.name, p.category, 'art art-row')}<div class="row-text"><b>${esc(p.name)}</b><span class="muted">${presetSummary(p)}</span></div>
       <div class="row-btns">
         <button type="button" class="icon-btn" data-action="preset-up" data-id="${p.id}" ${idx === 0 ? 'disabled' : ''} aria-label="往上">↑</button>
         <button type="button" class="icon-btn" data-action="preset-down" data-id="${p.id}" ${idx === state.presets.length - 1 ? 'disabled' : ''} aria-label="往下">↓</button>
@@ -282,7 +389,7 @@ function renderAdd() {
       <button type="button" class="btn btn-wide btn-primary" data-action="preset-new">＋ 新增常買品項</button>`;
   }
   const grid = state.presets.map((p) => `<button type="button" class="big" data-action="quick-add" data-id="${p.id}">
-      <span class="big-name">${esc(p.name)}</span><span class="big-sub">${locLabel(p.location)}・${p.days}天</span></button>`).join('');
+      ${foodArt(p.name, p.category, 'art art-big')}<span class="big-name">${esc(p.name)}</span><span class="big-sub">${locLabel(p.location)}・${p.days}天</span></button>`).join('');
   return `${head}<div class="grid">${grid}</div>
     <button type="button" class="btn btn-wide btn-primary" data-action="receipt">🧾 貼上收據（レシート）文字</button>
     <button type="button" class="btn btn-wide" data-action="manual-add">✍️ 手動輸入其他東西</button>`;
@@ -293,13 +400,14 @@ function renderAdd() {
 function renderShop() {
   const have = L.stockNames(state.inventory);
   const unitOf = (name) => (L.findPreset(state.presets, name) || {}).unit || '';
+  const catOf = (name) => (L.findPreset(state.presets, name) || {}).category || '';
   const open = L.unboughtShopping(state.shopping);
   const groups = STORES.map((st) => {
     const rows = open.filter((s) => s.store === st.id);
     if (!rows.length) return '';
     return `<section><h2 class="group">${st.label}</h2><ul class="list">${rows.map((s) => `<li class="row" data-key="${s.id}">
       <button type="button" class="check" data-action="buy" data-id="${s.id}" aria-label="已買 ${esc(s.name)}"></button>
-      <div class="row-text"><b>${esc(s.name)} <span class="muted">${esc(s.qty)}${esc(unitOf(s.name))}</span></b>
+      ${foodArt(s.name, catOf(s.name), 'art art-row')}<div class="row-text"><b>${esc(s.name)} <span class="muted">${esc(s.qty)}${esc(unitOf(s.name))}</span></b>
         ${have.has(s.name) ? '<span class="badge">🏠 家裡還有</span>' : ''}</div>
       <button type="button" class="icon-btn" data-action="del-shop" data-id="${s.id}" aria-label="從清單刪除">✕</button>
       </li>`).join('')}</ul></section>`;
@@ -307,7 +415,7 @@ function renderShop() {
   const bought = state.shopping.filter((s) => s.bought);
   const boughtHtml = bought.length ? `<section><h2 class="group">已買（${bought.length}）</h2>
     <ul class="list">${bought.map((s) => `<li class="row done" data-key="${s.id}"><span class="check checked">✓</span>
-      <div class="row-text"><b>${esc(s.name)}</b></div></li>`).join('')}</ul>
+      ${foodArt(s.name, catOf(s.name), 'art art-row')}<div class="row-text"><b>${esc(s.name)}</b></div></li>`).join('')}</ul>
     <button type="button" class="btn btn-wide" data-action="clear-bought">清除已買</button></section>` : '';
   return `<header class="top"><h1>購物清單</h1>
       <button type="button" class="text-btn" data-action="shop-new">＋ 新增</button></header>
@@ -343,7 +451,9 @@ async function finishItem(id, status) {
       msg += next.shopping.length > before ? '，已加入購物清單' : '（購物清單上已經有了）';
     }
   }
-  await UI.collapseOut($(`.card[data-key="${id}"]`));
+  const card = $(`.card[data-key="${id}"]`);
+  if (card) await UI.collapseOut(card);
+  else await UI.popOut($(`.food[data-key="${id}"]`));
   commit(next, msg);
 }
 
@@ -640,12 +750,24 @@ function onMainClick(e) {
     UI.pushBlock(main, $('.list', main), () => render(), () => $('.list', main), sign);
     return;
   }
+  const m = e.target.closest('[data-seg="mode"]');
+  if (m) {
+    if (m.dataset.val === fridgeMode) return;
+    const sign = m.dataset.val === 'list' ? -1 : 1;
+    const main = $('#main');
+    fridgeMode = m.dataset.val;
+    localStorage.setItem(MODE_KEY, fridgeMode);
+    UI.pushBlock(main, $('.fridge-body', main), () => render(), () => $('.fridge-body', main), sign);
+    return;
+  }
   const a = e.target.closest('[data-action]');
   if (!a) return;
   const id = a.dataset.id;
   switch (a.dataset.action) {
     case 'settings': return openSettings();
     case 'edit-item': return openItemEditor(id);
+    case 'toggle-zone': return toggleZone(a.dataset.zone);
+    case 'food': return openFoodSheet(id);
     case 'used': return finishItem(id, 'used');
     case 'discard': return finishItem(id, 'discarded');
     case 'quick-add': return quickAdd(state.presets.find((p) => p.id === id));

@@ -1,7 +1,7 @@
 // 離線功能：先用手機裡存好的檔案馬上打開，同時在背景抓新版，下次打開就是新版。
 // 修改這裡的檔案清單或程式時，記得把 CACHE 的版本號加 1。
 
-const CACHE = 'fridge-manager-v7';
+const CACHE = 'fridge-manager-v8';
 const FILES = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const FILES = [
   './js/storage.js',
   './js/motion.js',
   './js/ui.js',
+  './js/art.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
