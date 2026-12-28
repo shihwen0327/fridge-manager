@@ -124,7 +124,7 @@ test('離線：畫面需要的程式和樣式都拿得到', async () => {
   const env = makeEnv();
   await env.install();
   env.setOnline(false);
-  for (const f of ['js/app.js', 'js/logic.js', 'js/date.js', 'js/defaults.js', 'js/storage.js', 'css/style.css', 'icons/icon-192.png']) {
+  for (const f of ['js/app.js', 'js/logic.js', 'js/date.js', 'js/defaults.js', 'js/storage.js', 'js/motion.js', 'js/ui.js', 'css/style.css', 'icons/icon-192.png']) {
     assert.equal(await env.open(BASE + f, 'cors'), `file:${f}`, f);
   }
 });
