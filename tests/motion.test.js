@@ -49,3 +49,13 @@ test('面板：往下拖夠遠或甩得夠快才關', () => {
   assert.ok(Math.abs(M.rubberBand(1000)) < 120);
   assert.equal(M.rubberBand(-60), -40);
 });
+
+test('按鈕：快速點一下也會維持縮小一小段時間', () => {
+  assert.equal(M.pressHold(1000, 1030), 90); // 只按 30ms → 再撐 90ms
+  assert.equal(M.pressHold(1000, 1500), 0); // 按很久 → 放開就回來
+});
+
+test('按鈕：手指滑動太遠就當成捲動', () => {
+  assert.ok(!M.movedTooFar(3, 4));
+  assert.ok(M.movedTooFar(8, 8));
+});

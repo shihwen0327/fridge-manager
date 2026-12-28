@@ -25,6 +25,16 @@ export function pushSign(fromIndex, toIndex) {
   return toIndex > fromIndex ? -1 : 1;
 }
 
+/** 按鈕放開後還要維持「按下」多久（毫秒）：快速點一下也至少縮 minMs，看得到動畫。 */
+export function pressHold(downAt, upAt, minMs = 120) {
+  return Math.max(0, minMs - (upAt - downAt));
+}
+
+/** 手指移動超過 limit px 就當成在捲動，不算按按鈕。 */
+export function movedTooFar(dx, dy, limit = 10) {
+  return dx * dx + dy * dy > limit * limit;
+}
+
 /** 拉超過邊界時的阻力（越拉越難拉）。 */
 export function rubberBand(offset, limit = 120) {
   const sign = Math.sign(offset);

@@ -2,7 +2,7 @@
 // 時間和曲線一律讀 css/style.css 最上面的 --dur／--dur-s／--dur-l／--dur-tab／--ease／--ease-tab；
 // 手機開「減少動態效果」時這些變數變成 0.2 秒，而且不位移、不縮放（只淡化）。規則見 docs/design-ios27.md。
 
-import { rubberBand, shouldDismiss } from './motion.js';
+import { rubberBand, shouldDismiss, pressHold, movedTooFar } from './motion.js';
 
 export const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -24,11 +24,51 @@ function cloneQuiet(node) {
   return k;
 }
 
-/* ---------- 按鈕：按下縮小變暗（純 CSS :active，見 style.css） ---------- */
+/* ---------- 按鈕：點一下就縮小變暗、放開慢慢回來（快速點也看得到） ---------- */
+
+const PRESS_MIN_MS = 120;
+
+/** 重畫之後按鈕會被換掉：用 data-* 找到畫面上對應的新按鈕。 */
+function sameButton(el) {
+  const attrs = [...el.attributes].filter((a) => a.name.startsWith('data-') && a.name !== 'data-key');
+  if (!attrs.length) return null;
+  const sel = `${el.tagName.toLowerCase()}${attrs.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('')}`;
+  return document.querySelector(sel);
+}
 
 export function installPress() {
-  // iPhone Safari 要有 touchstart 監聽，:active 才會出現
-  document.addEventListener('touchstart', () => {}, { passive: true });
+  let cur = null;
+  const release = () => {
+    if (!cur) return;
+    const p = cur;
+    cur = null;
+    setTimeout(() => {
+      let el = p.el;
+      if (!el.isConnected) {
+        // 按鈕在點擊時被重畫換掉了：新按鈕先放成「按下」的樣子，再慢慢回來
+        el = sameButton(p.el);
+        if (!el) return;
+        el.style.transition = 'none';
+        el.classList.add('pressed');
+        void el.offsetWidth;
+        el.style.transition = '';
+      }
+      el.classList.remove('pressed');
+    }, pressHold(p.t, performance.now(), PRESS_MIN_MS));
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    const el = e.target.closest('button');
+    if (!el || el.disabled) return;
+    if (cur) cur.el.classList.remove('pressed');
+    cur = { el, x: e.clientX, y: e.clientY, t: performance.now() };
+    el.classList.add('pressed');
+  }, { capture: true, passive: true });
+  document.addEventListener('pointermove', (e) => {
+    if (cur && movedTooFar(e.clientX - cur.x, e.clientY - cur.y)) { cur.el.classList.remove('pressed'); cur = null; }
+  }, { capture: true, passive: true });
+  document.addEventListener('pointerup', release, { capture: true, passive: true });
+  document.addEventListener('pointercancel', () => { if (cur) { cur.el.classList.remove('pressed'); cur = null; } }, { capture: true, passive: true });
   // 分段按鈕被點之後，亮塊滑到新的位置（app.js 的點擊先處理完才輪到這裡）
   document.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('.seg')) segFx(document);

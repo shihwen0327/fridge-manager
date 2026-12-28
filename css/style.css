@@ -92,7 +92,9 @@ body {
 button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
 /* 按下：稍微縮小、變暗（0.1 秒）；放開慢慢回來（--dur-s） */
 button { cursor: pointer; transition: transform var(--dur-s) var(--ease), filter var(--dur-s) var(--ease), background-color var(--dur-s) var(--ease), opacity var(--dur-s) var(--ease), color var(--dur-s) var(--ease); }
-button:not(:disabled):active { transform: scale(calc(1 - .03 * var(--mv))); filter: brightness(.85); transition-duration: .1s; }
+/* --press：縮小的比例（一般 6%，分頁 10%，冰箱卡片上半部 2%）；.pressed 由 js/ui.js 在點的時候加上 */
+button { --press: .06; }
+button.pressed:not(:disabled) { transform: scale(calc(1 - var(--press) * var(--mv))); filter: brightness(.85); transition-duration: .1s; }
 button:disabled { opacity: 0.25; }
 svg { display: block; }
 
@@ -181,7 +183,7 @@ main {
 .card.expired { background: linear-gradient(var(--red-bg), var(--red-bg)), var(--card); }
 .card.soon { background: linear-gradient(var(--orange-bg), var(--orange-bg)), var(--card); }
 .card-main { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 10px 2px; }
-.card-main:active { transform: none; opacity: 0.6; }
+.card-main { --press: .02; }
 .card-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 20px; font-weight: 600; }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; align-self: center; }
 .dot.expired { background: var(--red); }
@@ -248,7 +250,8 @@ main {
 }
 .tab svg { width: 26px; height: 26px; }
 .tab.on { color: var(--tint); }
-.tabs .tab:active { transform: scale(calc(1 - .1 * var(--mv))); filter: none; }
+.tabs .tab { --press: .1; }
+.tabs .tab.pressed { filter: none; }
 .tab-badge {
   position: absolute; top: 4px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--red); color: #fff; font-size: 11px; line-height: 18px; font-weight: 700;
