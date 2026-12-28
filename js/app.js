@@ -411,6 +411,19 @@ async function closeZone() {
   }
 }
 
+/** 冰箱／儲物櫃拉長：把畫面下面多出來的空白補給它（剛好到底部分頁列上方，不會多出捲動）。 */
+function fitScene() {
+  const box = $('.fridge-box, .cabinet-box');
+  if (!box) return;
+  box.style.removeProperty('--fill');
+  const tabs = $('#tabs');
+  const last = $('#main').lastElementChild;
+  if (!tabs || !last) return;
+  // 最下面那行說明字的底部，對齊到分頁列上方 10px（用整頁的位置算，有捲動也一樣）
+  const extra = tabs.getBoundingClientRect().top - 10 - (last.getBoundingClientRect().bottom + window.scrollY);
+  if (extra > 0) box.style.setProperty('--fill', `${box.offsetHeight + extra}px`);
+}
+
 /** 換頁、換模式前：拉近的畫面直接收掉（不做動畫），舊畫面的複製品才不會跑位。 */
 function dropZoom() {
   zoomZone = null;
@@ -793,6 +806,7 @@ function render({ animate = false, fresh = false } = {}) {
   main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : renderShop();
   const zin = $('.zoom-in', main);
   if (zin) zin.scrollTop = zoomScroll;
+  fitScene();
   if (before) UI.playLayout(main, before);
   UI.segFx(main, { fresh });
   if (tabBar) tabBar.sync();
@@ -861,6 +875,8 @@ function onMainClick(e) {
 
 function init() {
   $('#main').addEventListener('click', onMainClick);
+  let fitTimer = 0;
+  window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitScene, 60); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && zoomZone && !$('.sheet-wrap:not([hidden]), dialog[open]')) closeZone(); });
   UI.installPress();
   tabBar = UI.installTabBar($('#tabs'), {

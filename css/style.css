@@ -373,7 +373,14 @@ textarea:focus { outline: 2px solid var(--tint); }
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.08); position: relative;
 }
 .fridge-box::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -6px; height: 8px; border-radius: 0 0 6px 6px; background: var(--fridge-handle); z-index: -1; }
-.zone { position: relative; border-radius: 22px; }
+.zone { position: relative; border-radius: 22px; display: flex; flex-direction: column; }
+.zone > .zone-inside { flex: 1; }
+/* 冰箱／儲物櫃拉長到底部分頁列上方：--fill 由 app.js 的 fitScene() 算 */
+.fridge-box, .cabinet-box { min-height: var(--fill, auto); }
+.zone-fridge { flex: 1.8 1 auto; }
+.zone-freezer { flex: 1 1 auto; }
+.cabinet-box { display: flex; flex-direction: column; }
+.zone-room { flex: 1 1 auto; }
 .zone-inside { border-radius: 22px; padding: 12px 8px 10px; box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.12); position: relative; }
 .door-label { font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: 0.1em; }
 .magnet { display: inline-block; padding: 3px 10px; border-radius: 10px; font-size: 13px; font-weight: 700; background: var(--card); color: var(--text); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15); }
