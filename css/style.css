@@ -134,7 +134,8 @@ main {
 .top h1 { font-size: 34px; font-weight: 700; letter-spacing: 0.01em; margin: 0; }
 
 .muted { color: var(--muted); font-weight: 400; font-size: 15px; }
-.note { color: var(--muted); font-size: 13px; margin: 8px 6px 14px; }
+.note { color: var(--muted); font-size: 13px; margin: 8px 6px 14px; transition: opacity var(--dur-s) var(--ease); }
+.scene.zoomed ~ .note { opacity: 0; } /* 抽屜拉出來時不要蓋到字：打開時先淡掉 */
 .empty { text-align: center; color: var(--muted); padding: 56px 12px; list-style: none; }
 
 /* 玻璃材質共用：半透明＋模糊加深顏色＋邊緣反光＋頂部高光＋柔和陰影 */
@@ -363,11 +364,12 @@ textarea:focus { outline: 2px solid var(--tint); }
 .big { min-height: 118px; }
 
 /* 冰箱頁：冰箱／清單切換 */
-.seg-mode { margin: 6px 0 12px; }
+.seg-mode { margin: 6px 0 12px; position: relative; z-index: 16; } /* 拉近時也按得到（在拉近清單上面） */
 
 /* ---------- 冰箱動畫 ---------- */
 .scene { will-change: transform; transform-origin: 50% 30%; transition: transform var(--dur-zoom) var(--ease-zoom), opacity var(--dur-zoom) var(--ease-zoom); }
 .scene.zoomed { transform: scale(calc(1 + .12 * var(--mv))); opacity: .35; }
+.scene.zoomed[data-zoom="fridge"] { transform: translateX(calc(30% * var(--mv))) scale(calc(1 + .04 * var(--mv))); opacity: .5; }
 .fridge-box {
   isolation: isolate; background: var(--fridge-body); border-radius: 28px; padding: 8px 8px 14px; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px;
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.08); position: relative;
@@ -387,11 +389,11 @@ textarea:focus { outline: 2px solid var(--tint); }
 .magnet.warn { background: var(--orange-dot); color: #fff; }
 .magnet.warn.expired { background: var(--red); }
 
-/* 冷藏：門以左邊為軸開闔（3D 轉 118 度，看得到門的內側） */
+/* 冷藏：門以左邊為軸開闔（3D 轉 105 度，看得到門的內側） */
 .zone-fridge { perspective: 1200px; }
 .zone-fridge .zone-inside { min-height: 240px; background: var(--fridge-inside); }
-.door { position: absolute; inset: 0; border: none; background: none; padding: 0; border-radius: 22px; --press: .02; perspective: 1200px; transform-style: preserve-3d; }
-.door-panel { position: absolute; inset: 0; transform-style: preserve-3d; transform-origin: left center; transition: transform var(--dur-zoom) var(--ease-zoom); }
+.door { position: absolute; inset: 0; border: none; background: none; padding: 0; border-radius: 22px; --press: .02; perspective: 2400px; transform-style: preserve-3d; }
+.door-panel { position: absolute; inset: 0; transform-style: preserve-3d; transform-origin: left center; transition: transform calc(var(--dur-zoom) * .75) var(--ease); }
 .door-face { position: absolute; inset: 0; border-radius: 22px; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
 .door-front {
   background: var(--fridge-door); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 0 16px;
@@ -399,7 +401,7 @@ textarea:focus { outline: 2px solid var(--tint); }
 }
 .door-back { transform: rotateY(180deg); background: var(--fridge-door-in); display: flex; flex-direction: column; justify-content: space-around; padding: 22px 14px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
 .door-pocket { height: 16px; border-radius: 6px; background: rgba(255, 255, 255, 0.45); box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.08); }
-.zone-fridge.open .door-panel { transform: rotateY(calc(-118deg * var(--mv))); }
+.zone-fridge.open .door-panel { transform: rotateY(calc(-105deg * var(--mv))); } /* 轉過 90 度就看得到門內側，105 度剛好留在畫面裡 */
 .handle { position: absolute; right: 12px; top: 28%; width: 7px; height: 44%; border-radius: 4px; background: var(--fridge-handle); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 
 /* 冷凍：抽屜往前拉出來 */
