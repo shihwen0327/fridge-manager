@@ -5,6 +5,7 @@
   /* 動畫的時間和曲線（比照記帳 App）：所有動畫都讀這些變數。
      --mv：位移／縮放的倍數，「減少動態效果」時為 0（只剩 0.2 秒淡化） */
   --dur-tab: .52s; --ease-tab: cubic-bezier(.45, .05, .25, 1);   /* 換分頁：整頁左右推 */
+  --dur-zoom: .52s; --ease-zoom: cubic-bezier(.4, 0, .2, 1);    /* 開門、拉近：慢慢起步、慢慢停，大家一起動 */
   --dur: .38s; --dur-s: .28s; --dur-l: .45s;
   --ease: cubic-bezier(.25, .8, .25, 1);                          /* 一開始快、慢慢停，不彈跳 */
   --mv: 1;
@@ -365,7 +366,7 @@ textarea:focus { outline: 2px solid var(--tint); }
 .seg-mode { margin: 6px 0 12px; }
 
 /* ---------- 冰箱動畫 ---------- */
-.scene { transform-origin: 50% 30%; transition: transform var(--dur-l) var(--ease), opacity var(--dur-l) var(--ease); }
+.scene { will-change: transform; transform-origin: 50% 30%; transition: transform var(--dur-zoom) var(--ease-zoom), opacity var(--dur-zoom) var(--ease-zoom); }
 .scene.zoomed { transform: scale(calc(1 + .12 * var(--mv))); opacity: .35; }
 .fridge-box {
   isolation: isolate; background: var(--fridge-body); border-radius: 28px; padding: 8px 8px 14px; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px;
@@ -383,7 +384,7 @@ textarea:focus { outline: 2px solid var(--tint); }
 .zone-fridge { perspective: 1200px; }
 .zone-fridge .zone-inside { min-height: 240px; background: var(--fridge-inside); }
 .door { position: absolute; inset: 0; border: none; background: none; padding: 0; border-radius: 22px; --press: .02; perspective: 1200px; transform-style: preserve-3d; }
-.door-panel { position: absolute; inset: 0; transform-style: preserve-3d; transform-origin: left center; transition: transform var(--dur-l) var(--ease); }
+.door-panel { position: absolute; inset: 0; transform-style: preserve-3d; transform-origin: left center; transition: transform var(--dur-zoom) var(--ease-zoom); }
 .door-face { position: absolute; inset: 0; border-radius: 22px; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
 .door-front {
   background: var(--fridge-door); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 0 16px;
@@ -400,9 +401,11 @@ textarea:focus { outline: 2px solid var(--tint); }
   position: absolute; inset: 0; border: none; border-radius: 22px; background: var(--fridge-door); --press: .02;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 2px 6px rgba(0, 0, 0, 0.12);
   display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 14px 16px 10px;
-  transition: transform var(--dur-l) var(--ease), box-shadow var(--dur-l) var(--ease);
+  transition: transform var(--dur-zoom) var(--ease-zoom);
 }
-.zone-freezer.open .drawer { transform: translateY(calc(45% * var(--mv))) scale(calc(1 + .04 * var(--mv))); box-shadow: 0 16px 30px rgba(0, 0, 0, 0.3); }
+.drawer::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 16px 30px rgba(0, 0, 0, 0.3); opacity: 0; transition: opacity var(--dur-zoom) var(--ease-zoom); pointer-events: none; }
+.zone-freezer.open .drawer { transform: translateY(calc(45% * var(--mv))) scale(calc(1 + .04 * var(--mv))); }
+.zone-freezer.open .drawer::after { opacity: 1; }
 .handle-h { position: absolute; top: 10px; left: 50%; width: 40%; height: 7px; margin-left: -20%; border-radius: 4px; background: var(--fridge-handle); }
 
 /* 儲物櫃（常溫）：兩扇拉門往左右滑開 */
@@ -412,7 +415,7 @@ textarea:focus { outline: 2px solid var(--tint); }
 .slide-doors { position: absolute; inset: 0; border: none; background: none; padding: 0; border-radius: 16px; --press: .01; }
 .slide-door {
   position: absolute; top: 0; bottom: 0; width: 50%; background: var(--cabinet-door);
-  box-shadow: inset 0 0 0 6px var(--cabinet-frame), inset 0 0 0 7px rgba(0, 0, 0, 0.12); transition: transform var(--dur-l) var(--ease);
+  box-shadow: inset 0 0 0 6px var(--cabinet-frame), inset 0 0 0 7px rgba(0, 0, 0, 0.12); transition: transform var(--dur-zoom) var(--ease-zoom);
 }
 .slide-door.left { left: 0; border-radius: 16px 0 0 16px; }
 .slide-door.right { right: 0; border-radius: 0 16px 16px 0; }
@@ -437,7 +440,7 @@ textarea:focus { outline: 2px solid var(--tint); }
   border: none; background: none; padding: 4px 0 2px; border-radius: 14px; --press: .1;
 }
 .zone.lifted .food .art { visibility: hidden; } /* 圖移到清單時，架上不要再留一份 */
-.food .art { width: 44px; height: 44px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.18)); }
+.food .art { width: 44px; height: 44px; }
 .food-name { max-width: 100%; font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .food-tag { position: absolute; top: 0; right: 0; padding: 1px 5px; border-radius: 8px; font-size: 10px; font-weight: 700; color: #fff; background: var(--red); }
 .food-tag.soon { background: var(--orange-dot); }
@@ -445,13 +448,13 @@ textarea:focus { outline: 2px solid var(--tint); }
 /* 拉近之後：整個畫面變成清單，門留在旁邊（點門或空白處關起來） */
 .zoom-view {
   position: fixed; z-index: 15; left: 8px; right: 8px; top: calc(env(safe-area-inset-top) + 8px);
-  bottom: calc(var(--tabs-bottom) + var(--tabs-h) + 10px); border-radius: 28px; overflow: hidden;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  bottom: calc(var(--tabs-bottom) + var(--tabs-h) + 10px); border-radius: 28px;
 }
-.zoom-bg { position: absolute; inset: 0; background: var(--fridge-inside); }
+/* 底色是一塊會長大的板子（只動 transform，手機才順） */
+.zoom-bg { position: absolute; inset: 0; border-radius: 28px; background: var(--fridge-inside); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35); transform-origin: 0 0; will-change: transform, opacity; }
 .zoom-freezer .zoom-bg { background: var(--freezer-inside); }
 .zoom-room .zoom-bg { background: var(--cabinet-inside); }
-.zoom-in { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 18px 14px 90px 46px; outline: none; }
+.zoom-in { position: absolute; inset: 0; border-radius: 28px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 18px 14px 90px 46px; outline: none; }
 .zoom-freezer .zoom-in { padding: 18px 14px 140px; }
 .zoom-room .zoom-in { padding: 18px 30px 90px; }
 .zoom-door { position: absolute; top: 0; bottom: 0; left: 0; width: 32px; background: var(--fridge-door-in); border-radius: 28px 0 0 28px; box-shadow: inset -2px 0 6px rgba(0, 0, 0, 0.15); }
@@ -468,7 +471,7 @@ textarea:focus { outline: 2px solid var(--tint); }
 .zrow-bg { position: absolute; inset: 0; border-radius: 18px; background: var(--card); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
 .zrow.expired .zrow-bg { background: linear-gradient(var(--red-bg), var(--red-bg)), var(--card); }
 .zrow.soon .zrow-bg { background: linear-gradient(var(--orange-bg), var(--orange-bg)), var(--card); }
-.zrow .art { width: 46px; height: 46px; transform-origin: 0 0; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.18)); }
+.zrow .art { width: 46px; height: 46px; transform-origin: 0 0; will-change: transform; }
 .zrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: none; background: none; padding: 0; text-align: left; --press: .02; }
 .zrow-main b { max-width: 100%; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zrow-days { font-size: 13px; color: var(--muted); }
@@ -485,13 +488,15 @@ textarea:focus { outline: 2px solid var(--tint); }
 }
 
 /* 換分頁時滑走的舊頁（照原樣複製，固定在畫面上） */
-.pushold { position: fixed; top: 0; bottom: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.pushold { position: fixed; top: 0; bottom: 0; z-index: 4; pointer-events: none; overflow: hidden; will-change: transform; }
+/* 滑走的複製品不做毛玻璃（每一格都要重算模糊，手機會卡；它一下就滑走了看不出差別） */
+.pushold *, .blockold * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* 篩選切換時滑走的舊清單（疊在原位置，跟新清單並排左右推；超出畫面的部分被 main 剪掉） */
-.blockold { position: absolute; left: 16px; right: 16px; pointer-events: none; }
+.blockold { position: absolute; left: 16px; right: 16px; pointer-events: none; will-change: transform; }
 
 /* 手機開「減少動態效果」：不位移、不縮放，只剩 0.2 秒淡化 */
 @media (prefers-reduced-motion: reduce) {
-  :root { --mv: 0; --dur: .2s; --dur-s: .2s; --dur-l: .2s; --dur-tab: .2s; }
+  :root { --mv: 0; --dur: .2s; --dur-s: .2s; --dur-l: .2s; --dur-tab: .2s; --dur-zoom: .2s; }
   .segi, .tab-lens { transition: none !important; }
   .zone-fridge.open .door-panel, .zone-room.open .slide-door { visibility: hidden; }
   .scene { transition: opacity var(--dur) var(--ease); }

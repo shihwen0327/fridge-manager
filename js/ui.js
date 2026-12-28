@@ -176,7 +176,7 @@ export function pushPage(main, update, sign) {
   const o = { duration: ms('--dur-tab', 0.52), easing: cssv('--ease-tab') || 'ease-in-out' };
   const as = [
     anim(old, [{ transform: 'translateX(0)' }, { transform: `translateX(${sign * W}px)` }], { ...o, fill: 'forwards' }),
-    ...[...main.children].map((c) => anim(c, [{ transform: `translateX(${-sign * W}px)` }, { transform: 'translateX(0)' }], o)),
+    anim(main, [{ transform: `translateX(${-sign * W}px)` }, { transform: 'translateX(0)' }], o),
   ];
   let fin = false;
   const finish = () => { if (fin) return; fin = true; old.remove(); if (pushCur === s) pushCur = null; };
@@ -339,16 +339,13 @@ export function playLayout(root, before) {
   });
 }
 
-/** 卡片高度收起來（整塊不透明），下面的自然往上補。 */
+/** 用完／丟掉：那一列縮一點並淡掉（只動 transform、opacity，手機跑得動）。下面的列由重畫時的 playLayout 滑上來。 */
 export function collapseOut(el) {
   if (!el || reduceMotion()) return Promise.resolve();
-  const cs = getComputedStyle(el);
-  const gap = parseFloat(getComputedStyle(el.parentElement).rowGap) || 0;
-  el.style.overflow = 'hidden';
   return done(anim(el, [
-    { height: `${el.offsetHeight}px`, minHeight: '0px', paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginBottom: '0px' },
-    { height: '0px', minHeight: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: `${-gap}px` },
-  ], { duration: ms('--dur-s', 0.28), easing: EASE(), fill: 'forwards' }));
+    { opacity: 1, transform: 'scale(1)' },
+    { opacity: 0, transform: 'scale(.94)' },
+  ], { duration: ms('--dur-s', 0.28) * 0.8, easing: EASE(), fill: 'forwards' }));
 }
 
 /* ---------- 冰箱動畫：開門時食材一個個出現、用完／丟掉時縮小消失 ---------- */
@@ -365,13 +362,12 @@ function artDelta(zone, row) {
   return { art, from: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` };
 }
 
-/** 從架子那塊的位置、大小，變成整個拉近畫面（用 clip-path 剪出來，裡面的字不會被拉扁）。 */
-function clipFrom(view, zone) {
+/** 拉近畫面的底色：從那一格的位置、大小，變成整個畫面（只用 transform，不重畫）。 */
+function bgFrom(view, zone) {
   const v = rectOf(view);
   const z = rectOf(zone.querySelector('.zone-inside') || zone);
-  return `inset(${z.top - v.top}px ${v.right - z.right}px ${v.bottom - z.bottom}px ${z.left - v.left}px round 22px)`;
+  return `translate(${z.left - v.left}px, ${z.top - v.top}px) scale(${z.width / v.width}, ${z.height / v.height})`;
 }
-const CLIP_FULL = 'inset(0px 0px 0px 0px round 28px)';
 
 /** 拉近的中心＝打開的那一格（用沒放大時的位置算）。 */
 function setOrigin(scene, zone) {
@@ -382,35 +378,43 @@ function setOrigin(scene, zone) {
   scene.style.transformOrigin = `${l + x}px ${t + z}px`;
 }
 
-/** 打開：門開的同時畫面拉近，食材的圖從架上移到清單，字和按鈕再淡入。 */
+/**
+ * 打開：一個動作連到底，沒有停頓——
+ * 門開始轉的同時，那一格的底色長成整個畫面、後面的冰箱放大變淡，
+ * 食材的圖從架上一路移到清單，移到一半時那一列的字和按鈕就跟著淡入。
+ */
 export function zoomIn(view, zone, scene) {
   const mv = reduceMotion() ? 0 : 1;
-  const D = ms('--dur-l', 0.45);
-  const E = EASE();
+  const D = ms('--dur-zoom', 0.52);
+  const E = cssv('--ease-zoom') || 'ease-in-out'; // 門、底色、圖、後面的冰箱都用同一條曲線，一起動才順
   if (scene) {
     setOrigin(scene, zone);
     scene.classList.add('zoomed');
   }
   if (!mv) { anim(view, [{ opacity: 0 }, { opacity: 1 }], { duration: D, easing: E }); return; }
-  const delay = 120; // 先讓門動一下，再開始拉近
-  const o = { duration: D, easing: E, delay, fill: 'backwards' };
-  anim(view, [{ clipPath: clipFrom(view, zone) }, { clipPath: CLIP_FULL }], o);
-  anim(view.querySelector('.zoom-bg'), [{ opacity: 0 }, { opacity: 1 }], { ...o, duration: D * 0.6 });
-  view.querySelectorAll('.zoom-door').forEach((d) => anim(d, [{ opacity: 0 }, { opacity: 1 }], { ...o, delay: delay + D * 0.5, duration: D * 0.5 }));
-  view.querySelectorAll('.zoom-head, .zoom-empty').forEach((el) => anim(el, [{ opacity: 0 }, { opacity: 1 }], { ...o, delay: delay + D * 0.45, duration: D * 0.55 }));
+  const o = { duration: D, easing: E, fill: 'backwards' };
+  const bg = view.querySelector('.zoom-bg');
+  anim(bg, [{ transform: bgFrom(view, zone), opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }], o);
+  view.querySelectorAll('.zoom-door').forEach((d) => anim(d, [{ opacity: 0 }, { opacity: 1 }], { ...o, delay: D * 0.5, duration: D * 0.5 }));
+  view.querySelectorAll('.zoom-head, .zoom-empty').forEach((el) => anim(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { ...o, delay: D * 0.3, duration: D * 0.7 }));
   view.querySelectorAll('.zrow').forEach((row, k) => {
+    const st = Math.min(k, 10) * 16;
     const d = artDelta(zone, row);
-    if (d) anim(d.art, [{ transform: d.from }, { transform: 'none' }], { ...o, delay: delay + Math.min(k, 10) * 18 });
+    if (d) anim(d.art, [{ transform: d.from, opacity: 0 }, { opacity: 1, offset: 0.3 }, { transform: 'none', opacity: 1 }], { ...o, delay: st });
     row.querySelectorAll('.zrow-bg, .zrow-main, .zrow-btns').forEach((el) => anim(el, [{ opacity: 0 }, { opacity: 1 }],
-      { ...o, delay: delay + D * 0.5 + Math.min(k, 10) * 25, duration: D * 0.5 }));
+      { ...o, delay: D * 0.35 + st, duration: D * 0.6 }));
   });
 }
 
-/** 關起來：字先淡掉，圖移回架上，畫面拉遠；結束後才關門。 */
+/**
+ * 關起來：倒著播，一樣連到底——
+ * 字先淡掉，圖移回架上，底色縮回那一格，同時後面的冰箱拉遠；
+ * 縮到一半門就開始關（app.js 控制），最後底色和圖淡掉，露出關上的門。
+ */
 export function zoomOut(view, zone, scene) {
   const mv = reduceMotion() ? 0 : 1;
-  const D = ms('--dur-l', 0.45);
-  const E = EASE();
+  const D = ms('--dur-zoom', 0.52);
+  const E = cssv('--ease-zoom') || 'ease-in-out'; // 門、底色、圖、後面的冰箱都用同一條曲線，一起動才順
   // 先量「拉遠之後」架上食材的位置
   if (scene) {
     setOrigin(scene, zone);
@@ -419,7 +423,7 @@ export function zoomOut(view, zone, scene) {
     void scene.offsetWidth;
   }
   const deltas = mv ? [...view.querySelectorAll('.zrow')].map((row) => artDelta(zone, row)) : [];
-  const clip = mv ? clipFrom(view, zone) : '';
+  const to = mv ? bgFrom(view, zone) : '';
   if (scene) {
     scene.classList.add('zoomed');
     void scene.offsetWidth;
@@ -429,10 +433,9 @@ export function zoomOut(view, zone, scene) {
   view.getAnimations({ subtree: true }).forEach((a) => a.cancel());
   if (!mv) return done(anim(view, [{ opacity: 1 }, { opacity: 0 }], { duration: D, easing: E, fill: 'forwards' }));
   const o = { duration: D, easing: E, fill: 'forwards' };
-  const fast = { duration: D * 0.35, easing: E, fill: 'forwards' };
+  const fast = { duration: D * 0.3, easing: E, fill: 'forwards' };
   view.querySelectorAll('.zrow-bg, .zrow-main, .zrow-btns, .zoom-head, .zoom-empty, .zoom-door').forEach((el) => anim(el, [{ opacity: 1 }, { opacity: 0 }], fast));
-  deltas.forEach((d) => { if (d) anim(d.art, [{ transform: 'none' }, { transform: d.from }], o); });
-  anim(view.querySelector('.zoom-bg'), [{ opacity: 1 }, { opacity: 0 }], { ...o, delay: D * 0.4, duration: D * 0.6 });
-  return done(anim(view, [{ clipPath: CLIP_FULL }, { clipPath: clip }], o));
+  deltas.forEach((d) => { if (d) anim(d.art, [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.65 }, { transform: d.from, opacity: 0 }], o); });
+  return done(anim(view.querySelector('.zoom-bg'), [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: to, opacity: 0 }], o));
 }
 

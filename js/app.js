@@ -398,7 +398,7 @@ async function closeZone() {
   closing = true;
   if (view) view.style.pointerEvents = 'none';
   // 拉遠到一半門就開始關，不會有一段「看不到門」的空檔
-  const shut = setTimeout(() => el?.classList.remove('open'), UI.reduceMotion() ? 0 : 240);
+  const shut = setTimeout(() => el?.classList.remove('open'), UI.reduceMotion() ? 0 : 230);
   // 保險：畫面中途重畫時，舊動畫可能不會回報結束，最多等 0.8 秒
   if (el && view) await Promise.race([UI.zoomOut(view, el, el.closest('.scene')), new Promise((r) => setTimeout(r, 800))]);
   clearTimeout(shut);
