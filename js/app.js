@@ -15,6 +15,18 @@ let state = loadState();
 let view = 'fridge';
 let filter = 'all';
 let editingPresets = false;
+let swError = null;
+
+/** 離線功能是否準備好：檢查背景程式已啟動、所有檔案都存在手機裡。 */
+async function offlineStatus() {
+  if (swError) return `❌ 無法啟用（${swError}）`;
+  if (!('serviceWorker' in navigator)) return '❌ 這個瀏覽器不支援';
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg || !reg.active) return '⏳ 準備中…請連著網路，關掉 App 再打開一次';
+  const keys = await caches.keys();
+  const files = keys.length ? (await (await caches.open(keys[keys.length - 1])).keys()).length : 0;
+  return files >= 10 ? '✅ 已準備好，沒網路也能打開' : `⏳ 檔案還沒存好（${files} 個），請連著網路再打開一次`;
+}
 
 /* ================= 儲存＋復原 ================= */
 
@@ -509,6 +521,7 @@ function openSettings() {
     <button type="button" class="btn btn-wide" data-import>📥 匯入備份</button>
     <p class="note">匯入會用備份檔<b>取代</b>現在所有資料，匯入前會再問一次。</p>
     <hr>
+    <p>離線功能：<b id="offline-status">檢查中…</b></p>
     <p class="note">資料只存在這支手機裡。請固定從主畫面的圖示打開；主畫面 App 和 Safari 的資料是分開的。</p>`;
   openSheet('設定與備份', body, async (e) => {
     if (e.target.closest('[data-export]')) {
@@ -523,6 +536,8 @@ function openSettings() {
     }
     if (e.target.closest('[data-import]')) $('#import-file').click();
   });
+  offlineStatus().then((t) => { const el = $('#offline-status'); if (el) el.textContent = t; })
+    .catch((err) => { const el = $('#offline-status'); if (el) el.textContent = `❌ ${err.message}`; });
 }
 
 async function importFile(file) {
@@ -610,7 +625,14 @@ function init() {
   if (!localStorage.getItem('fridge-manager-v1')) saveState(state);
   askPersist();
   render();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('離線功能啟用失敗', e));
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch((e) => {
+      swError = e.message || String(e);
+      console.warn('離線功能啟用失敗', e);
+    });
+  } else {
+    swError = '這個瀏覽器不支援離線功能';
+  }
 }
 
 init();
