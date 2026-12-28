@@ -329,10 +329,8 @@ textarea:focus { outline: 2px solid var(--tint); }
 
 /* 換分頁時滑走的舊頁（照原樣複製，固定在畫面上） */
 .pushold { position: fixed; top: 0; bottom: 0; z-index: 4; pointer-events: none; overflow: hidden; }
-/* 篩選切換：舊清單疊在原位置淡出；新舊兩層用加亮混合，任何時間點加起來 100%，亮度不會掉 */
-.xfold { position: absolute; left: 16px; right: 16px; pointer-events: none; }
-main.xfing { isolation: isolate; }
-main.xfing > .xfold > *, main.xfing > .xfn { mix-blend-mode: plus-lighter; }
+/* 篩選切換時滑走的舊清單（疊在原位置，跟新清單並排左右推；超出畫面的部分被 main 剪掉） */
+.blockold { position: absolute; left: 16px; right: 16px; pointer-events: none; }
 
 /* 手機開「減少動態效果」：不位移、不縮放，只剩 0.2 秒淡化 */
 @media (prefers-reduced-motion: reduce) {

@@ -36,18 +36,6 @@ test('曲線：看不懂的字串當成等速', () => {
   assert.equal(f(0.3), 0.3);
 });
 
-test('交叉淡化：新舊錯開，不會兩份都半透明疊在一起', () => {
-  assert.equal(M.fadeOutAt(0), 1);
-  assert.equal(M.fadeOutAt(0.4), 0);
-  assert.equal(M.fadeInAt(0.3), 0);
-  assert.equal(M.fadeInAt(1), 1);
-  for (let i = 0; i <= 100; i++) {
-    const t = i / 100;
-    // 兩份都還很明顯（> 0.3）的時間點不應該存在
-    assert.ok(!(M.fadeOutAt(t) > 0.3 && M.fadeInAt(t) > 0.3), `t=${t} 新舊重疊`);
-  }
-});
-
 test('換分頁：往右邊的分頁，舊頁往左推出', () => {
   assert.equal(M.pushSign(0, 2), -1);
   assert.equal(M.pushSign(2, 1), 1);
