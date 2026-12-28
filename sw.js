@@ -1,6 +1,7 @@
 // 離線功能：先用手機裡存好的檔案馬上打開，同時在背景抓新版，下次打開就是新版。
+// 修改這裡的檔案清單或程式時，記得把 CACHE 的版本號加 1。
 
-const CACHE = 'fridge-manager-v2';
+const CACHE = 'fridge-manager-v3';
 const FILES = [
   './',
   './index.html',
@@ -16,8 +17,16 @@ const FILES = [
   './icons/apple-touch-icon.png',
 ];
 
+// iPhone Safari 比對快取時會看 Vary 標頭，GitHub Pages 每個檔案都有，所以要忽略
+const MATCH = { ignoreSearch: true, ignoreVary: true };
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      // cache: 'reload'：安裝時一定抓網路上最新的，不用瀏覽器暫存的舊檔
+      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -31,20 +40,26 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      const fresh = fetch(req)
-        .then((res) => {
-          if (res.ok) cache.put(req, res.clone());
-          return res;
-        })
-        .catch(() => null);
-      if (cached) {
-        e.waitUntil(fresh);
-        return cached;
+
+  // 打開 App（不管網址有沒有 /、有沒有 ?參數）一律用存好的 index.html
+  const isPage = req.mode === 'navigate';
+  const key = isPage ? './index.html' : req;
+
+  // 背景抓新版（失敗就算了，例如沒網路）
+  const fresh = fetch(req)
+    .then((res) => {
+      if (res.ok && !res.redirected) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(key, copy));
       }
-      return (await fresh) || cache.match('./index.html');
-    }),
+      return res;
+    });
+  // 這兩行要在事件裡「馬上」呼叫，iPhone Safari 對時機比較嚴格
+  e.waitUntil(fresh.catch(() => {}));
+  e.respondWith(
+    caches.open(CACHE)
+      .then((c) => c.match(key, MATCH))
+      .then((cached) => cached || fresh)
+      .catch(() => caches.open(CACHE).then((c) => c.match('./index.html', MATCH))),
   );
 });
