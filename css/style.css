@@ -436,6 +436,7 @@ textarea:focus { outline: 2px solid var(--tint); }
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 100%; min-height: 74px;
   border: none; background: none; padding: 4px 0 2px; border-radius: 14px; --press: .1;
 }
+.zone.lifted .food .art { visibility: hidden; } /* 圖移到清單時，架上不要再留一份 */
 .food .art { width: 44px; height: 44px; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.18)); }
 .food-name { max-width: 100%; font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .food-tag { position: absolute; top: 0; right: 0; padding: 1px 5px; border-radius: 8px; font-size: 10px; font-weight: 700; color: #fff; background: var(--red); }

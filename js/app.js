@@ -300,7 +300,7 @@ function zoneShelf(items, emptyText) {
 }
 
 const inZone = (z) => L.visibleInventory(state.inventory, z);
-const zoneOpen = (z) => (zoomZone === z ? 'open' : '');
+const zoneOpen = (z) => (zoomZone === z ? 'open lifted' : '');
 
 /** 冰箱：上冷藏（門往左開闔）、下冷凍（抽屜）。 */
 function renderScene() {
@@ -377,7 +377,7 @@ function openZone(zone) {
   const el = $(`.zone[data-zone="${zone}"]`);
   if (!el) return;
   zoomZone = zone;
-  el.classList.add('open');
+  el.classList.add('open', 'lifted'); // lifted：架上的圖先藏起來（圖正在移到清單）
   $('[data-action="toggle-zone"]', el)?.setAttribute('aria-expanded', 'true');
   const scene = el.closest('.scene');
   scene.insertAdjacentHTML('afterend', zoomView(zone));
@@ -405,7 +405,7 @@ async function closeZone() {
   closing = false;
   if (view?.isConnected) view.remove();
   if (el?.isConnected) {
-    el.classList.remove('open');
+    el.classList.remove('open', 'lifted');
     $('[data-action="toggle-zone"]', el)?.setAttribute('aria-expanded', 'false');
     $('[data-action="toggle-zone"]', el)?.focus({ preventScroll: true });
   }
