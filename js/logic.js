@@ -1,0 +1,278 @@
+// 資料規則（不碰畫面），方便用自動測試檢查。
+// 所有函式都不直接改舊資料，而是回傳新的資料。
+
+import { addDays, daysBetween, isValidDate } from './date.js';
+import {
+  DEFAULT_PRESETS, DEFAULT_KEYWORDS, FALLBACK, MEAT_CATEGORY, FREEZE_DAYS, THAW_DAYS, SOON_DAYS,
+  LOCATIONS, STORES, CATEGORIES,
+} from './defaults.js';
+
+export const DATA_VERSION = 1;
+
+export function newId() {
+  if (globalThis.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+export function initialState(makeId = newId) {
+  return {
+    version: DATA_VERSION,
+    inventory: [],
+    presets: DEFAULT_PRESETS.map((p) => ({ id: makeId(), ...p })),
+    shopping: [],
+    lastBackup: null,
+  };
+}
+
+/* ---------- 期限 ---------- */
+
+export function daysLeft(expiry, today) {
+  return daysBetween(today, expiry);
+}
+
+/** 'expired'（紅）、'soon'（橘，剩 0～2 天）、'ok' */
+export function urgency(expiry, today) {
+  const d = daysLeft(expiry, today);
+  if (d < 0) return 'expired';
+  if (d <= SOON_DAYS) return 'soon';
+  return 'ok';
+}
+
+/* ---------- 冰箱 ---------- */
+
+export function inStock(inventory) {
+  return inventory.filter((i) => i.status === 'in');
+}
+
+/** 在庫的品項，依期限排序，可依位置篩選（'all' 代表全部）。 */
+export function visibleInventory(inventory, location = 'all') {
+  return inStock(inventory)
+    .filter((i) => location === 'all' || i.location === location)
+    .sort((a, b) => (a.expiry === b.expiry ? a.name.localeCompare(b.name, 'zh-Hant') : a.expiry < b.expiry ? -1 : 1));
+}
+
+/** 找冰箱裡同名、還在庫的品項（品名完全一樣才算）。 */
+export function findInStock(inventory, name) {
+  const key = name.trim();
+  return visibleInventory(inventory).filter((i) => i.name === key);
+}
+
+export function findPreset(presets, name) {
+  const key = name.trim();
+  return presets.find((p) => p.name === key) || null;
+}
+
+/** 用常買品項做出一筆庫存。 */
+export function itemFromPreset(preset, today, makeId = newId) {
+  return {
+    id: makeId(),
+    name: preset.name,
+    category: preset.category,
+    qty: preset.qty,
+    unit: preset.unit,
+    location: preset.location,
+    purchaseDate: today,
+    expiry: addDays(today, preset.days),
+    status: 'in',
+    endDate: null,
+  };
+}
+
+export function addItem(state, item) {
+  return { ...state, inventory: [...state.inventory, item] };
+}
+
+export function updateItem(state, id, changes) {
+  return { ...state, inventory: state.inventory.map((i) => (i.id === id ? { ...i, ...changes } : i)) };
+}
+
+/** 標記用完（'used'）或丟掉（'discarded'）。 */
+export function endItem(state, id, status, today) {
+  return updateItem(state, id, { status, endDate: today });
+}
+
+/**
+ * 改位置時，算出新的期限。
+ * 只有「肉類」：冷藏→冷凍 改成今天起 30 天；冷凍→冷藏 改成今天起 2 天。
+ * 其他情況期限不變。
+ */
+export function expiryAfterMove(item, newLocation, today) {
+  if (item.category !== MEAT_CATEGORY || item.location === newLocation) return item.expiry;
+  if (newLocation === 'freezer') return addDays(today, FREEZE_DAYS);
+  if (item.location === 'freezer' && newLocation === 'fridge') return addDays(today, THAW_DAYS);
+  return item.expiry;
+}
+
+/* ---------- 購物清單 ---------- */
+
+export function unboughtShopping(shopping) {
+  return shopping.filter((s) => !s.bought);
+}
+
+/** 加入購物清單；同名而且還沒買的已經在清單上，就不重複加。 */
+export function addShopping(state, { name, qty = 1, store = 'any' }, makeId = newId) {
+  const key = name.trim();
+  if (!key) return state;
+  if (unboughtShopping(state.shopping).some((s) => s.name === key)) return state;
+  return { ...state, shopping: [...state.shopping, { id: makeId(), name: key, qty, store, bought: false }] };
+}
+
+/** 用完後要加入購物清單時，帶入常買品項的數量和店家。 */
+export function shoppingFromItem(item, presets) {
+  const p = findPreset(presets, item.name);
+  return { name: item.name, qty: p ? p.qty : 1, store: p ? p.store : 'any' };
+}
+
+export function removeShopping(state, id) {
+  return { ...state, shopping: state.shopping.filter((s) => s.id !== id) };
+}
+
+export function clearBought(state) {
+  return { ...state, shopping: unboughtShopping(state.shopping) };
+}
+
+/** 勾「已買」：標成已買，並移入冰箱（期限照常買品項，沒有的話冷藏 5 天）。 */
+export function buyShopping(state, id, today, makeId = newId) {
+  const s = state.shopping.find((x) => x.id === id);
+  if (!s || s.bought) return { state, item: null };
+  const p = findPreset(state.presets, s.name) || { ...FALLBACK, name: s.name };
+  const item = itemFromPreset({ ...p, qty: s.qty }, today, makeId);
+  const next = {
+    ...state,
+    shopping: state.shopping.map((x) => (x.id === id ? { ...x, bought: true } : x)),
+    inventory: [...state.inventory, item],
+  };
+  return { state: next, item };
+}
+
+/** 冰箱還有的品名（給購物清單標「家裡還有」）。 */
+export function stockNames(inventory) {
+  return new Set(inStock(inventory).map((i) => i.name));
+}
+
+/* ---------- 常買品項 ---------- */
+
+export function savePreset(state, preset, makeId = newId) {
+  if (preset.id && state.presets.some((p) => p.id === preset.id)) {
+    return { ...state, presets: state.presets.map((p) => (p.id === preset.id ? { ...p, ...preset } : p)) };
+  }
+  return { ...state, presets: [...state.presets, { ...preset, id: makeId() }] };
+}
+
+export function deletePreset(state, id) {
+  return { ...state, presets: state.presets.filter((p) => p.id !== id) };
+}
+
+/** 排序：dir = -1 往上、+1 往下。 */
+export function movePreset(state, id, dir) {
+  const list = [...state.presets];
+  const i = list.findIndex((p) => p.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return state;
+  [list[i], list[j]] = [list[j], list[i]];
+  return { ...state, presets: list };
+}
+
+/* ---------- 收據（レシート） ---------- */
+
+/** 讓比對不分全形半形、大小寫、片假名平假名。 */
+export function normalizeText(s) {
+  return String(s ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+
+// 合計、找零、稅金等不是商品的行
+const NOT_ITEM = /合計|小計|釣|預り|預か|税|ぽいんと|くれじっと|領収|現金|割引|値引|電話|tel|登録番号/;
+
+function lineQty(norm) {
+  // 只看「×2」「2点」這種明確的件數；「10個入」「3P」是一包裡的數量，不算
+  const m = norm.match(/[×x*]\s*(\d{1,2})(?!\d)/) || norm.match(/(\d{1,2})\s*点/);
+  const n = m ? Number(m[1]) : 1;
+  return n >= 1 && n <= 20 ? n : 1;
+}
+
+/** 常買品項在收據上的叫法（含品名本身）。 */
+export function presetKeywords(p) {
+  const list = Array.isArray(p.keywords) ? p.keywords : (DEFAULT_KEYWORDS[p.name] || []);
+  return [p.name, ...list].map(normalizeText).filter(Boolean);
+}
+
+/**
+ * 從收據文字找出常買品項。每一行只對應一個品項（叫法最長、最具體的那個）。
+ * 回傳 [{ presetId, name, qty, lines }]，依收據上出現的順序。
+ */
+export function matchReceipt(text, presets) {
+  const keys = presets.map((p) => ({ p, words: presetKeywords(p) }));
+  const found = new Map();
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    const norm = normalizeText(line);
+    if (!norm || NOT_ITEM.test(norm)) continue;
+    let best = null;
+    for (const { p, words } of keys) {
+      for (const w of words) {
+        if (norm.includes(w) && (!best || w.length > best.len)) best = { p, len: w.length };
+      }
+    }
+    if (!best) continue;
+    const hit = found.get(best.p.id) || { presetId: best.p.id, name: best.p.name, qty: 0, lines: [] };
+    hit.qty += lineQty(norm) * (Number(best.p.qty) || 1);
+    hit.lines.push(line);
+    found.set(best.p.id, hit);
+  }
+  return [...found.values()];
+}
+
+/** 把勾選的收據品項一次入庫；購物清單上同名還沒買的，一起標成已買。 */
+export function addFromReceipt(state, picks, today, makeId = newId) {
+  const items = [];
+  for (const { presetId, qty } of picks) {
+    const p = state.presets.find((x) => x.id === presetId);
+    if (p) items.push(itemFromPreset({ ...p, qty: Number(qty) > 0 ? Number(qty) : p.qty }, today, makeId));
+  }
+  const names = new Set(items.map((i) => i.name));
+  return {
+    items,
+    state: {
+      ...state,
+      inventory: [...state.inventory, ...items],
+      shopping: state.shopping.map((s) => (!s.bought && names.has(s.name) ? { ...s, bought: true } : s)),
+    },
+  };
+}
+
+/* ---------- 備份 ---------- */
+
+const LOC_IDS = LOCATIONS.map((l) => l.id);
+const STORE_IDS = STORES.map((s) => s.id);
+const STATUS = ['in', 'used', 'discarded'];
+
+/** 檢查備份檔內容；回傳 { ok, state } 或 { ok:false, error }。 */
+export function parseBackup(obj) {
+  const fail = (error) => ({ ok: false, error });
+  if (!obj || typeof obj !== 'object') return fail('檔案內容不是冰箱管家的備份');
+  const { inventory, presets, shopping } = obj;
+  if (!Array.isArray(inventory) || !Array.isArray(presets) || !Array.isArray(shopping)) {
+    return fail('檔案內容不是冰箱管家的備份');
+  }
+  const okItem = (i) => i && typeof i.name === 'string' && typeof i.id === 'string'
+    && LOC_IDS.includes(i.location) && STATUS.includes(i.status) && isValidDate(i.expiry);
+  const okPreset = (p) => p && typeof p.name === 'string' && LOC_IDS.includes(p.location)
+    && Number.isFinite(p.days) && STORE_IDS.includes(p.store);
+  const okShop = (s) => s && typeof s.name === 'string' && typeof s.id === 'string' && STORE_IDS.includes(s.store);
+  if (!inventory.every(okItem) || !presets.every(okPreset) || !shopping.every(okShop)) {
+    return fail('備份檔裡有看不懂的資料，可能已經損壞');
+  }
+  return {
+    ok: true,
+    state: {
+      version: DATA_VERSION,
+      inventory,
+      presets: presets.map((p) => ({ ...p, id: p.id || newId(), category: CATEGORIES.includes(p.category) ? p.category : '其他' })),
+      shopping,
+      lastBackup: obj.lastBackup || null,
+    },
+  };
+}

@@ -1,0 +1,616 @@
+// 畫面與按鈕動作。資料規則都在 logic.js。
+
+import { todayJST, addDays, shortDate, isValidDate, daysBetween } from './date.js';
+import { LOCATIONS, STORES, CATEGORIES, FALLBACK, BACKUP_REMIND_DAYS, DEFAULT_KEYWORDS } from './defaults.js';
+import * as L from './logic.js';
+import { loadState, saveState, askPersist, exportBackup, readBackupFile } from './storage.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const today = () => todayJST();
+const locLabel = (id) => (LOCATIONS.find((l) => l.id === id) || {}).label || '';
+const storeLabel = (id) => (STORES.find((s) => s.id === id) || {}).label || '';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let state = loadState();
+let view = 'fridge';
+let filter = 'all';
+let editingPresets = false;
+
+/* ================= 儲存＋復原 ================= */
+
+let undoSnapshot = null;
+let toastTimer = null;
+
+/** 換成新資料、存檔、重畫，並顯示可以「復原」的提示。 */
+function commit(next, message, extra) {
+  undoSnapshot = state;
+  state = next;
+  saveState(state);
+  render();
+  if (message) showToast(message, extra);
+}
+
+function showToast(message, extra) {
+  const t = $('#toast');
+  t.innerHTML = `<span class="toast-msg">${esc(message)}</span>
+    <span class="toast-btns">
+      ${extra ? `<button type="button" data-toast="extra">${esc(extra.label)}</button>` : ''}
+      ${undoSnapshot ? '<button type="button" data-toast="undo">復原</button>' : ''}
+    </span>`;
+  t.hidden = false;
+  t.onclick = (e) => {
+    const b = e.target.closest('[data-toast]');
+    if (!b) return;
+    hideToast();
+    if (b.dataset.toast === 'undo') undo();
+    else extra.fn();
+  };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 6000);
+}
+
+function hideToast() {
+  $('#toast').hidden = true;
+  clearTimeout(toastTimer);
+}
+
+function undo() {
+  if (!undoSnapshot) return;
+  state = undoSnapshot;
+  undoSnapshot = null;
+  saveState(state);
+  render();
+  showToast('已復原');
+}
+
+/* ================= 確認視窗 ================= */
+
+function confirmDialog(message, okLabel = '確定', cancelLabel = '取消', danger = false) {
+  return new Promise((resolve) => {
+    const d = $('#dialog');
+    d.innerHTML = `<div class="dialog-card glass" role="alertdialog" aria-modal="true">
+      <p class="dialog-msg">${esc(message)}</p>
+      <div class="dialog-btns">
+        <button type="button" class="btn" data-ans="no">${esc(cancelLabel)}</button>
+        <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ans="yes">${esc(okLabel)}</button>
+      </div></div>`;
+    d.hidden = false;
+    d.onclick = (e) => {
+      const b = e.target.closest('[data-ans]');
+      if (!b) return;
+      d.hidden = true;
+      d.innerHTML = '';
+      resolve(b.dataset.ans === 'yes');
+    };
+  });
+}
+
+/* ================= 下方滑出的面板 ================= */
+
+function openSheet(title, bodyHtml, onClick, onInput) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel glass" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="sheet-head"><h2>${esc(title)}</h2>
+        <button type="button" class="icon-btn" data-close aria-label="關閉">✕</button></div>
+      <div class="sheet-body">${bodyHtml}</div>
+    </div>`;
+  s.hidden = false;
+  s.onclick = (e) => {
+    if (e.target.closest('[data-close]')) return closeSheet();
+    onClick && onClick(e);
+  };
+  s.oninput = (e) => onInput && onInput(e);
+  s.onchange = (e) => onInput && onInput(e);
+}
+
+function closeSheet() {
+  const s = $('#sheet');
+  s.hidden = true;
+  s.innerHTML = '';
+}
+
+/* 表單小零件 */
+const seg = (name, options, value) => `<div class="seg" role="group">${options
+  .map((o) => `<button type="button" data-seg="${name}" data-val="${esc(o.id)}" class="${o.id === value ? 'on' : ''}">${esc(o.label)}</button>`)
+  .join('')}</div>`;
+
+const stepper = (name, value, unitHtml = '') => `<div class="stepper">
+  <button type="button" data-step="${name}" data-delta="-1" aria-label="減少">−</button>
+  <input type="number" inputmode="decimal" min="0" step="any" name="${name}" value="${esc(value)}">
+  <button type="button" data-step="${name}" data-delta="1" aria-label="增加">＋</button>${unitHtml}</div>`;
+
+const field = (label, html) => `<div class="field"><div class="field-label">${label}</div>${html}</div>`;
+
+/** 處理面板裡的分段按鈕和 −／＋，改 draft 後回呼。 */
+function handleFormClick(e, draft, onChange) {
+  const s = e.target.closest('[data-seg]');
+  if (s) {
+    const name = s.dataset.seg;
+    s.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === s));
+    const old = draft[name];
+    draft[name] = s.dataset.val;
+    onChange && onChange(name, old);
+    return true;
+  }
+  const st = e.target.closest('[data-step]');
+  if (st) {
+    const name = st.dataset.step;
+    const input = $(`input[name="${name}"]`, $('#sheet'));
+    const v = Math.max(name === 'days' ? 0 : 1, (Number(input.value) || 0) + Number(st.dataset.delta));
+    input.value = v;
+    draft[name] = v;
+    onChange && onChange(name);
+    return true;
+  }
+  return false;
+}
+
+function handleFormInput(e, draft) {
+  const el = e.target;
+  if (!el.name) return;
+  draft[el.name] = el.type === 'number' ? Number(el.value) : el.value;
+}
+
+/* ================= 冰箱頁 ================= */
+
+function daysText(expiry) {
+  const d = L.daysLeft(expiry, today());
+  if (d < 0) return `已過期 ${-d} 天`;
+  if (d === 0) return '今天到期';
+  return `剩 ${d} 天（${shortDate(expiry)}）`;
+}
+
+function backupBanner() {
+  if (!L.inStock(state.inventory).length) return '';
+  const days = state.lastBackup ? daysBetween(state.lastBackup, today()) : null;
+  if (days !== null && days < BACKUP_REMIND_DAYS) return '';
+  const msg = days === null ? '還沒有備份過資料' : `已經 ${days} 天沒備份`;
+  return `<button type="button" class="banner" data-action="settings">${msg}，點這裡備份</button>`;
+}
+
+function renderFridge() {
+  const items = L.visibleInventory(state.inventory, filter);
+  const filters = [{ id: 'all', label: '全部' }, ...LOCATIONS];
+  const list = items.length
+    ? items.map((i) => {
+      const u = L.urgency(i.expiry, today());
+      return `<li class="card ${u}">
+        <button type="button" class="card-main" data-action="edit-item" data-id="${i.id}">
+          <span class="card-title">${u !== 'ok' ? `<span class="dot ${u}"></span>` : ''}${esc(i.name)}
+            <span class="muted">${esc(i.qty)}${esc(i.unit)}・${locLabel(i.location)}</span></span>
+          <span class="card-days">${daysText(i.expiry)}</span>
+        </button>
+        <div class="card-btns">
+          <button type="button" class="btn btn-primary" data-action="used" data-id="${i.id}">用完</button>
+          <button type="button" class="btn" data-action="discard" data-id="${i.id}">丟掉</button>
+        </div></li>`;
+    }).join('')
+    : `<li class="empty">${filter === 'all' ? '冰箱是空的。<br>到「加入」點一下常買品項就能入庫。' : `${locLabel(filter)}沒有東西。`}</li>`;
+
+  return `<header class="top"><h1>冰箱</h1>
+      <button type="button" class="icon-btn" data-action="settings" aria-label="設定與備份"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
+    ${backupBanner()}
+    ${seg('filter', filters, filter).replace('class="seg"', 'class="seg seg-filter"')}
+    <ul class="list">${list}</ul>`;
+}
+
+/* ================= 加入頁 ================= */
+
+function presetSummary(p) {
+  return `${p.qty}${esc(p.unit)}・${locLabel(p.location)}・${p.days}天・${storeLabel(p.store)}`;
+}
+
+function renderAdd() {
+  const head = `<header class="top"><h1>${editingPresets ? '編輯常買品項' : '加入'}</h1>
+    <button type="button" class="text-btn" data-action="toggle-edit">${editingPresets ? '完成' : '✏️ 編輯'}</button></header>`;
+  if (editingPresets) {
+    const rows = state.presets.map((p, idx) => `<li class="row">
+      <div class="row-text"><b>${esc(p.name)}</b><span class="muted">${presetSummary(p)}</span></div>
+      <div class="row-btns">
+        <button type="button" class="icon-btn" data-action="preset-up" data-id="${p.id}" ${idx === 0 ? 'disabled' : ''} aria-label="往上">↑</button>
+        <button type="button" class="icon-btn" data-action="preset-down" data-id="${p.id}" ${idx === state.presets.length - 1 ? 'disabled' : ''} aria-label="往下">↓</button>
+        <button type="button" class="btn btn-small" data-action="preset-edit" data-id="${p.id}">修改</button>
+      </div></li>`).join('');
+    return `${head}<ul class="list">${rows}</ul>
+      <button type="button" class="btn btn-wide btn-primary" data-action="preset-new">＋ 新增常買品項</button>`;
+  }
+  const grid = state.presets.map((p) => `<button type="button" class="big" data-action="quick-add" data-id="${p.id}">
+      <span class="big-name">${esc(p.name)}</span><span class="big-sub">${locLabel(p.location)}・${p.days}天</span></button>`).join('');
+  return `${head}<div class="grid">${grid}</div>
+    <button type="button" class="btn btn-wide btn-primary" data-action="receipt">🧾 貼上收據（レシート）文字</button>
+    <button type="button" class="btn btn-wide" data-action="manual-add">✍️ 手動輸入其他東西</button>`;
+}
+
+/* ================= 購物清單頁 ================= */
+
+function renderShop() {
+  const have = L.stockNames(state.inventory);
+  const unitOf = (name) => (L.findPreset(state.presets, name) || {}).unit || '';
+  const open = L.unboughtShopping(state.shopping);
+  const groups = STORES.map((st) => {
+    const rows = open.filter((s) => s.store === st.id);
+    if (!rows.length) return '';
+    return `<section><h2 class="group">${st.label}</h2><ul class="list">${rows.map((s) => `<li class="row">
+      <button type="button" class="check" data-action="buy" data-id="${s.id}" aria-label="已買 ${esc(s.name)}"></button>
+      <div class="row-text"><b>${esc(s.name)} <span class="muted">${esc(s.qty)}${esc(unitOf(s.name))}</span></b>
+        ${have.has(s.name) ? '<span class="badge">🏠 家裡還有</span>' : ''}</div>
+      <button type="button" class="icon-btn" data-action="del-shop" data-id="${s.id}" aria-label="從清單刪除">✕</button>
+      </li>`).join('')}</ul></section>`;
+  }).join('');
+  const bought = state.shopping.filter((s) => s.bought);
+  const boughtHtml = bought.length ? `<section><h2 class="group">已買（${bought.length}）</h2>
+    <ul class="list">${bought.map((s) => `<li class="row done"><span class="check checked">✓</span>
+      <div class="row-text"><b>${esc(s.name)}</b></div></li>`).join('')}</ul>
+    <button type="button" class="btn btn-wide" data-action="clear-bought">清除已買</button></section>` : '';
+  return `<header class="top"><h1>購物清單</h1>
+      <button type="button" class="text-btn" data-action="shop-new">＋ 新增</button></header>
+    ${groups || (bought.length ? '' : '<p class="empty">購物清單是空的。<br>按「用完」時可以順便加進來。</p>')}
+    ${boughtHtml}`;
+}
+
+/* ================= 動作 ================= */
+
+async function quickAdd(preset) {
+  const same = L.findInStock(state.inventory, preset.name);
+  if (same.length) {
+    const e = same[0];
+    const more = same.length > 1 ? `等 ${same.length} 筆` : '';
+    const ok = await confirmDialog(`冰箱還有 ${e.name} ${e.qty}${e.unit}（到 ${shortDate(e.expiry)}）${more}。還要加嗎？`, '還是加入', '取消');
+    if (!ok) return;
+  }
+  const item = L.itemFromPreset(preset, today());
+  commit(L.addItem(state, item), `✅ 已加入 ${item.name} ${item.qty}${item.unit}・${locLabel(item.location)}・到 ${shortDate(item.expiry)}`,
+    { label: '修改', fn: () => openItemEditor(item.id) });
+}
+
+async function finishItem(id, status) {
+  const item = state.inventory.find((i) => i.id === id);
+  if (!item) return;
+  let next = L.endItem(state, id, status, today());
+  let msg = status === 'used' ? `已記為用完：${item.name}` : `已丟掉：${item.name}`;
+  if (status === 'used') {
+    const add = await confirmDialog(`${item.name} 用完了。\n要加入購物清單嗎？`, '加入', '不用');
+    if (add) {
+      const before = next.shopping.length;
+      next = L.addShopping(next, L.shoppingFromItem(item, state.presets));
+      msg += next.shopping.length > before ? '，已加入購物清單' : '（購物清單上已經有了）';
+    }
+  }
+  commit(next, msg);
+}
+
+/** 修改庫存（id 有值）或手動新增（id 為 null）。 */
+function openItemEditor(id) {
+  const t = today();
+  const orig = id ? state.inventory.find((i) => i.id === id) : null;
+  if (id && !orig) return;
+  const draft = orig ? { ...orig } : {
+    name: '', category: FALLBACK.category, qty: FALLBACK.qty, unit: FALLBACK.unit,
+    location: FALLBACK.location, expiry: addDays(t, FALLBACK.days),
+  };
+  const catOptions = CATEGORIES.map((c) => `<option ${c === draft.category ? 'selected' : ''}>${c}</option>`).join('');
+  const body = `
+    ${field('品名', `<input type="text" name="name" value="${esc(draft.name)}" placeholder="例如：咖哩塊" autocomplete="off">`)}
+    ${field('分類', `<select name="category">${catOptions}</select>`)}
+    ${field('數量', stepper('qty', draft.qty, `<input type="text" name="unit" class="unit" value="${esc(draft.unit)}" aria-label="單位">`))}
+    ${field('位置', seg('location', LOCATIONS, draft.location))}
+    ${field('期限 <span class="muted" id="exp-hint"></span>', `<input type="date" name="expiry" value="${draft.expiry}">
+      <div class="quick">${[2, 5, 14, 30].map((d) => `<button type="button" data-days="${d}">+${d}天</button>`).join('')}</div>
+      <p class="note">天數只是提醒，包裝上有標期限就以包裝為準。</p>`)}
+    <button type="button" class="btn btn-wide btn-primary" data-save>${orig ? '儲存' : '加入冰箱'}</button>`;
+
+  const hint = () => {
+    const h = $('#exp-hint');
+    if (h) h.textContent = isValidDate(draft.expiry) ? `（${daysText(draft.expiry)}）` : '';
+  };
+  const setExpiry = (v) => {
+    draft.expiry = v;
+    $('input[name="expiry"]', $('#sheet')).value = v;
+    hint();
+  };
+
+  openSheet(orig ? '修改' : '手動輸入', body, async (e) => {
+    if (handleFormClick(e, draft, (name, oldLoc) => {
+      if (name === 'location') {
+        const moved = L.expiryAfterMove({ ...draft, location: oldLoc }, draft.location, t);
+        if (moved !== draft.expiry) setExpiry(moved);
+      }
+    })) return;
+    const q = e.target.closest('[data-days]');
+    if (q) return setExpiry(addDays(t, Number(q.dataset.days)));
+    if (!e.target.closest('[data-save]')) return;
+    draft.name = (draft.name || '').trim();
+    if (!draft.name) return alert('請輸入品名');
+    if (!isValidDate(draft.expiry)) return alert('請選擇期限');
+    if (!(Number(draft.qty) > 0)) draft.qty = 1;
+    if (orig) {
+      closeSheet();
+      commit(L.updateItem(state, id, draft), `已修改：${draft.name}`);
+      return;
+    }
+    const same = L.findInStock(state.inventory, draft.name);
+    if (same.length) {
+      const ok = await confirmDialog(`冰箱還有 ${same[0].name} ${same[0].qty}${same[0].unit}（到 ${shortDate(same[0].expiry)}）。還要加嗎？`, '還是加入', '取消');
+      if (!ok) return;
+    }
+    const item = { ...draft, id: L.newId(), purchaseDate: t, status: 'in', endDate: null };
+    closeSheet();
+    commit(L.addItem(state, item), `✅ 已加入 ${item.name}・到 ${shortDate(item.expiry)}`);
+  }, (e) => {
+    handleFormInput(e, draft);
+    if (e.target.name === 'expiry') hint();
+  });
+  hint();
+}
+
+function openPresetEditor(id) {
+  const orig = id ? state.presets.find((p) => p.id === id) : null;
+  const draft = orig ? { ...orig } : { name: '', category: '其他', unit: '個', qty: 1, location: 'fridge', days: 5, store: 'any', keywords: [] };
+  if (!Array.isArray(draft.keywords)) draft.keywords = [...(DEFAULT_KEYWORDS[draft.name] || [])];
+  const catOptions = CATEGORIES.map((c) => `<option ${c === draft.category ? 'selected' : ''}>${c}</option>`).join('');
+  const body = `
+    ${field('品名', `<input type="text" name="name" value="${esc(draft.name)}" autocomplete="off">`)}
+    ${field('分類', `<select name="category">${catOptions}</select>`)}
+    ${field('預設數量', stepper('qty', draft.qty, `<input type="text" name="unit" class="unit" value="${esc(draft.unit)}" aria-label="單位">`))}
+    ${field('預設位置', seg('location', LOCATIONS, draft.location))}
+    ${field('預設天數', stepper('days', draft.days, '<span class="unit-text">天</span>'))}
+    ${field('常買店家', seg('store', STORES, draft.store))}
+    ${field('收據上的叫法', `<input type="text" name="keywordsText" value="${esc((draft.keywords || []).join('、'))}" placeholder="例如：鶏、とり、チキン" autocomplete="off">
+      <p class="note">用「、」或逗號隔開。貼上收據時，有這些字的那一行就會認成這個品項。</p>`)}
+    <button type="button" class="btn btn-wide btn-primary" data-save>儲存</button>
+    ${orig ? '<button type="button" class="btn btn-wide btn-danger-text" data-delete>刪除這個常買品項</button>' : ''}`;
+  openSheet(orig ? `修改：${orig.name}` : '新增常買品項', body, async (e) => {
+    if (handleFormClick(e, draft)) return;
+    if (e.target.closest('[data-delete]')) {
+      const ok = await confirmDialog(`要刪除常買品項「${orig.name}」嗎？\n（冰箱裡的東西不會被刪掉）`, '刪除', '取消', true);
+      if (!ok) return;
+      closeSheet();
+      commit(L.deletePreset(state, id), `已刪除常買品項：${orig.name}`);
+      return;
+    }
+    if (!e.target.closest('[data-save]')) return;
+    draft.name = (draft.name || '').trim();
+    if (!draft.name) return alert('請輸入品名');
+    if (state.presets.some((p) => p.name === draft.name && p.id !== id)) return alert('已經有同名的常買品項');
+    draft.qty = Number(draft.qty) > 0 ? Number(draft.qty) : 1;
+    draft.days = Math.max(0, Math.round(Number(draft.days) || 0));
+    if (typeof draft.keywordsText === 'string') {
+      draft.keywords = draft.keywordsText.split(/[、,，\s]+/).map((w) => w.trim()).filter(Boolean);
+      delete draft.keywordsText;
+    }
+    closeSheet();
+    commit(L.savePreset(state, draft), `已儲存：${draft.name}`);
+  }, (e) => handleFormInput(e, draft));
+}
+
+function openShopEditor() {
+  const draft = { name: '', qty: 1, store: 'any' };
+  const options = state.presets.map((p) => `<option value="${esc(p.name)}">`).join('');
+  const body = `
+    ${field('品名', `<input type="text" name="name" list="preset-names" autocomplete="off" placeholder="例如：雞蛋"><datalist id="preset-names">${options}</datalist>`)}
+    ${field('數量', stepper('qty', draft.qty))}
+    ${field('店家', seg('store', STORES, draft.store))}
+    <button type="button" class="btn btn-wide btn-primary" data-save>加入購物清單</button>`;
+  openSheet('新增到購物清單', body, (e) => {
+    if (handleFormClick(e, draft)) return;
+    if (!e.target.closest('[data-save]')) return;
+    const name = (draft.name || '').trim();
+    if (!name) return alert('請輸入品名');
+    const next = L.addShopping(state, { ...draft, name, qty: Number(draft.qty) > 0 ? Number(draft.qty) : 1 });
+    closeSheet();
+    if (next === state) return showToast(`購物清單上已經有 ${name} 了`);
+    commit(next, `已加入購物清單：${name}`);
+  }, (e) => {
+    handleFormInput(e, draft);
+    if (e.target.name === 'name') {
+      const p = L.findPreset(state.presets, draft.name);
+      if (p) {
+        draft.store = p.store;
+        draft.qty = p.qty;
+        $('input[name="qty"]', $('#sheet')).value = p.qty;
+        $('#sheet').querySelectorAll('[data-seg="store"]').forEach((b) => b.classList.toggle('on', b.dataset.val === p.store));
+      }
+    }
+  });
+}
+
+/* ---------- 收據 ---------- */
+
+function openReceipt(text) {
+  const body = `
+    <ol class="steps">
+      <li>打開 iPhone「相機」，對準收據</li>
+      <li>點右下角的「原況文字」圖示（方框裡有橫線）</li>
+      <li>按「全部拷貝」</li>
+      <li>回到這裡，按下面的「📋 貼上」</li>
+    </ol>
+    <textarea name="receipt" rows="6" placeholder="收據文字會出現在這裡（也可以長按貼上）">${esc(text)}</textarea>
+    <div class="btn-row">
+      <button type="button" class="btn" data-paste>📋 貼上</button>
+      <button type="button" class="btn btn-primary" data-match>找出品項</button>
+    </div>
+    <p class="note">只認得「常買品項」。認不出來的，可以到常買品項的「收據上的叫法」加上收據的寫法。</p>`;
+  const draft = { receipt: text };
+  openSheet('貼上收據', body, async (e) => {
+    if (e.target.closest('[data-paste]')) {
+      try {
+        const t = await navigator.clipboard.readText();
+        draft.receipt = t;
+        $('textarea[name="receipt"]', $('#sheet')).value = t;
+      } catch {
+        alert('沒辦法自動貼上，請長按上面的框框，選「貼上」。');
+      }
+      return;
+    }
+    if (!e.target.closest('[data-match]')) return;
+    const found = L.matchReceipt(draft.receipt, state.presets);
+    if (!found.length) return alert('沒有找到常買品項。\n可以確認文字有沒有貼上，或用「手動輸入」。');
+    openReceiptResults(draft.receipt, found);
+  }, (e) => handleFormInput(e, draft));
+}
+
+function openReceiptResults(text, found) {
+  const have = L.stockNames(state.inventory);
+  const picks = new Map(found.map((f) => [f.presetId, f.qty]));
+  const unit = (id) => esc((state.presets.find((p) => p.id === id) || {}).unit || '');
+  const rows = found.map((f) => `<li class="row" data-row="${f.presetId}">
+      <button type="button" class="check checked" data-pick="${f.presetId}" aria-label="選擇 ${esc(f.name)}">✓</button>
+      <div class="row-text"><b>${esc(f.name)}</b>
+        <span class="muted small">${esc(f.lines.join(' / '))}</span>
+        ${have.has(f.name) ? '<span class="badge">🏠 冰箱還有</span>' : ''}</div>
+      <div class="mini-stepper">
+        <button type="button" data-rq="${f.presetId}" data-delta="-1" aria-label="減少">−</button>
+        <span data-rqv="${f.presetId}">${f.qty}</span><span class="muted small">${unit(f.presetId)}</span>
+        <button type="button" data-rq="${f.presetId}" data-delta="1" aria-label="增加">＋</button>
+      </div></li>`).join('');
+  const label = () => `加入冰箱（${picks.size} 項）`;
+  const body = `<p class="note">找到 ${found.length} 項。不要的點左邊圓圈取消，數量可以調整。</p>
+    <ul class="list">${rows}</ul>
+    <button type="button" class="btn btn-wide btn-primary" data-add>${label()}</button>
+    <button type="button" class="btn btn-wide" data-back>← 回上一步改文字</button>`;
+  openSheet('收據裡的品項', body, (e) => {
+    const sheet = $('#sheet');
+    const pk = e.target.closest('[data-pick]');
+    if (pk) {
+      const pid = pk.dataset.pick;
+      if (picks.has(pid)) picks.delete(pid);
+      else picks.set(pid, Number($(`[data-rqv="${pid}"]`, sheet).textContent));
+      pk.classList.toggle('checked', picks.has(pid));
+      pk.textContent = picks.has(pid) ? '✓' : '';
+      $(`[data-row="${pid}"]`, sheet).classList.toggle('done', !picks.has(pid));
+      $('[data-add]', sheet).textContent = label();
+      return;
+    }
+    const rq = e.target.closest('[data-rq]');
+    if (rq) {
+      const pid = rq.dataset.rq;
+      const v = $(`[data-rqv="${pid}"]`, sheet);
+      const n = Math.max(1, Number(v.textContent) + Number(rq.dataset.delta));
+      v.textContent = n;
+      if (picks.has(pid)) picks.set(pid, n);
+      return;
+    }
+    if (e.target.closest('[data-back]')) return openReceipt(text);
+    if (!e.target.closest('[data-add]')) return;
+    if (!picks.size) return alert('還沒有選任何品項');
+    const r = L.addFromReceipt(state, [...picks].map(([presetId, qty]) => ({ presetId, qty })), today());
+    closeSheet();
+    commit(r.state, `✅ 已從收據加入 ${r.items.length} 項`);
+  });
+}
+
+function openSettings() {
+  const last = state.lastBackup ? `${shortDate(state.lastBackup)}（${daysBetween(state.lastBackup, today())} 天前）` : '還沒有備份過';
+  const body = `
+    <p>上次備份：<b>${last}</b></p>
+    <button type="button" class="btn btn-wide btn-primary" data-export>📤 匯出備份</button>
+    <p class="note">iPhone 會跳出分享選單：選「雲端硬碟」（要先裝 Google 雲端硬碟 App），或選「儲存到檔案」。存在雲端，換手機也不怕遺失。</p>
+    <button type="button" class="btn btn-wide" data-import>📥 匯入備份</button>
+    <p class="note">匯入會用備份檔<b>取代</b>現在所有資料，匯入前會再問一次。</p>
+    <hr>
+    <p class="note">資料只存在這支手機裡。請固定從主畫面的圖示打開；主畫面 App 和 Safari 的資料是分開的。</p>`;
+  openSheet('設定與備份', body, async (e) => {
+    if (e.target.closest('[data-export]')) {
+      const done = await exportBackup(state, today());
+      if (done) {
+        state = { ...state, lastBackup: today() };
+        saveState(state);
+        closeSheet();
+        render();
+        showToast('已匯出備份');
+      }
+    }
+    if (e.target.closest('[data-import]')) $('#import-file').click();
+  });
+}
+
+async function importFile(file) {
+  try {
+    const obj = await readBackupFile(file);
+    const r = L.parseBackup(obj);
+    if (!r.ok) return alert(r.error);
+    const n = L.inStock(r.state.inventory).length;
+    const ok = await confirmDialog(`要用這個備份覆蓋現在的資料嗎？\n備份裡冰箱有 ${n} 項、常買品項 ${r.state.presets.length} 個。`, '覆蓋', '取消', true);
+    if (!ok) return;
+    closeSheet();
+    commit(r.state, '已匯入備份');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+/* ================= 主畫面 ================= */
+
+function render() {
+  const main = $('#main');
+  main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : renderShop();
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.view === view));
+  const expiredCount = L.inStock(state.inventory).filter((i) => L.urgency(i.expiry, today()) !== 'ok').length;
+  const badge = $('#fridge-badge');
+  badge.textContent = expiredCount || '';
+  badge.hidden = !expiredCount;
+}
+
+function onMainClick(e) {
+  const f = e.target.closest('[data-seg="filter"]');
+  if (f) {
+    filter = f.dataset.val;
+    return render();
+  }
+  const a = e.target.closest('[data-action]');
+  if (!a) return;
+  const id = a.dataset.id;
+  switch (a.dataset.action) {
+    case 'settings': return openSettings();
+    case 'edit-item': return openItemEditor(id);
+    case 'used': return finishItem(id, 'used');
+    case 'discard': return finishItem(id, 'discarded');
+    case 'quick-add': return quickAdd(state.presets.find((p) => p.id === id));
+    case 'manual-add': return openItemEditor(null);
+    case 'receipt': return openReceipt('');
+    case 'toggle-edit': editingPresets = !editingPresets; return render();
+    case 'preset-up': return commit(L.movePreset(state, id, -1));
+    case 'preset-down': return commit(L.movePreset(state, id, 1));
+    case 'preset-edit': return openPresetEditor(id);
+    case 'preset-new': return openPresetEditor(null);
+    case 'shop-new': return openShopEditor();
+    case 'del-shop': {
+      const s = state.shopping.find((x) => x.id === id);
+      return commit(L.removeShopping(state, id), `已從清單刪除：${s ? s.name : ''}`);
+    }
+    case 'buy': {
+      const r = L.buyShopping(state, id, today());
+      if (r.item) commit(r.state, `已移入冰箱：${r.item.name}，期限 ${shortDate(r.item.expiry)}`, { label: '修改', fn: () => openItemEditor(r.item.id) });
+      return;
+    }
+    case 'clear-bought': return commit(L.clearBought(state), '已清除已買的項目');
+    default:
+  }
+}
+
+function init() {
+  $('#main').addEventListener('click', onMainClick);
+  $('#tabs').addEventListener('click', (e) => {
+    const t = e.target.closest('.tab');
+    if (!t) return;
+    view = t.dataset.view;
+    editingPresets = false;
+    hideToast();
+    render();
+    window.scrollTo(0, 0);
+  });
+  $('#import-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) importFile(file);
+  });
+  // 隔天再打開時，重新算剩幾天
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  if (!localStorage.getItem('fridge-manager-v1')) saveState(state);
+  askPersist();
+  render();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('離線功能啟用失敗', e));
+}
+
+init();
