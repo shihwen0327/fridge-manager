@@ -20,24 +20,7 @@ export function bezier(css) {
   };
 }
 
-// 交叉淡化：新舊錯開，舊的在前 40% 時間淡出、新的從 30% 開始淡入 → 兩份幾乎不會同時半透明疊在一起（沒有殘影）
-const OUT_END = 0.4;
-const IN_START = 0.3;
-const clamp01 = (x) => Math.max(0, Math.min(1, x));
-
-/** 舊內容在時間 t 的透明度（1 → 0）。 */
-export function fadeOutAt(t) {
-  const u = clamp01(t / OUT_END);
-  return (1 - u) * (1 - u);
-}
-
-/** 新內容在時間 t 的透明度（0 → 1）。 */
-export function fadeInAt(t) {
-  const v = clamp01((t - IN_START) / (1 - IN_START));
-  return 1 - (1 - v) ** 3;
-}
-
-/** 換分頁的方向：往右邊的分頁 → 新頁從右邊進來（-1：舊頁往左推出）；往左 → +1。 */
+/** 換分頁、篩選切換的方向：往右邊的分頁 → 新頁從右邊進來（-1：舊頁往左推出）；往左 → +1。 */
 export function pushSign(fromIndex, toIndex) {
   return toIndex > fromIndex ? -1 : 1;
 }

@@ -2,7 +2,7 @@
 // 時間和曲線一律讀 css/style.css 最上面的 --dur／--dur-s／--dur-l／--dur-tab／--ease／--ease-tab；
 // 手機開「減少動態效果」時這些變數變成 0.2 秒，而且不位移、不縮放（只淡化）。規則見 docs/design-ios27.md。
 
-import { bezier, fadeOutAt, fadeInAt, rubberBand, shouldDismiss } from './motion.js';
+import { rubberBand, shouldDismiss } from './motion.js';
 
 export const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -46,7 +46,7 @@ const segKey = (seg) => {
 /** fresh：剛出現的畫面（換分頁、開面板），亮塊直接放好不滑動。 */
 export function segFx(root, { fresh = false } = {}) {
   root.querySelectorAll('.seg').forEach((seg) => {
-    if (seg.closest('.pushold, .xfold')) return;
+    if (seg.closest('.pushold, .blockold')) return;
     const on = seg.querySelector(':scope > button.on');
     if (!on) return;
     let ind = seg.querySelector(':scope > .segi');
@@ -140,17 +140,17 @@ export function pushPage(main, update, sign) {
   setTimeout(finish, o.duration + 300); // 保險：動畫被打斷也一定收尾
 }
 
-/* ---------- 同一頁換內容（篩選切換）：新舊錯開交叉淡化＋稍微橫移 ---------- */
+/* ---------- 同一頁換一塊內容（篩選切換）：跟換分頁一樣，新舊兩塊並排左右推（不淡化） ---------- */
 
-let xfCur = null;
+let blockCur = null;
 
-/** 把 box 換成新內容：update 之後用 getNew() 找到新的那一塊。sign：-1 往左、+1 往右。 */
-export function crossfade(box, oldEl, update, getNew, sign) {
-  if (xfCur) xfCur.finish();
-  if (!oldEl || document.hidden) { update(); return; }
+/** 把 oldEl 換成新內容：update 之後用 getNew() 找到新的那一塊。sign：-1 舊的往左推出（新的從右邊進來）。 */
+export function pushBlock(box, oldEl, update, getNew, sign) {
+  if (blockCur) blockCur.finish();
+  if (!oldEl || document.hidden || reduceMotion()) { update(); return; }
   const top = oldEl.offsetTop;
   const old = document.createElement('div');
-  old.className = 'xfold';
+  old.className = 'blockold';
   old.setAttribute('aria-hidden', 'true');
   old.inert = true;
   old.append(cloneQuiet(oldEl));
@@ -159,37 +159,18 @@ export function crossfade(box, oldEl, update, getNew, sign) {
   if (!nw) return;
   old.style.top = `${top}px`;
   box.append(old);
-  box.classList.add('xfing');
-  nw.classList.add('xfn');
   const W = box.clientWidth;
-  const mv = reduceMotion() ? 0 : 1;
-  const e = bezier(EASE());
-  const kOld = [];
-  const kNew = [];
-  for (let i = 0; i <= 16; i++) {
-    const t = i / 16;
-    const p = e(t);
-    kOld.push({ offset: t, opacity: fadeOutAt(t), transform: `translateX(${mv * sign * 0.35 * W * p}px)` });
-    kNew.push({ offset: t, opacity: fadeInAt(t), transform: `translateX(${mv * -sign * 0.35 * W * (1 - p)}px)` });
-  }
-  const D = ms('--dur-l', 0.45);
+  const o = { duration: ms('--dur-tab', 0.52), easing: cssv('--ease-tab') || 'ease-in-out' };
   const as = [
-    anim(old.firstChild, kOld, { duration: D, easing: 'linear', fill: 'forwards' }),
-    anim(nw, kNew, { duration: D, easing: 'linear' }),
+    anim(old, [{ transform: 'translateX(0)' }, { transform: `translateX(${sign * W}px)` }], { ...o, fill: 'forwards' }),
+    anim(nw, [{ transform: `translateX(${-sign * W}px)` }, { transform: 'translateX(0)' }], o),
   ];
   let fin = false;
-  const finish = () => {
-    if (fin) return;
-    fin = true;
-    old.remove();
-    nw.classList.remove('xfn');
-    box.classList.remove('xfing');
-    if (xfCur === s) xfCur = null;
-  };
+  const finish = () => { if (fin) return; fin = true; old.remove(); if (blockCur === s) blockCur = null; };
   const s = { finish: () => { as.forEach((a) => { try { a.finish(); } catch (err) { /* 已結束 */ } }); finish(); } };
-  xfCur = s;
+  blockCur = s;
   Promise.all(as.map(done)).then(finish);
-  setTimeout(finish, D + 300);
+  setTimeout(finish, o.duration + 300); // 保險：動畫被打斷也一定收尾
 }
 
 /* ---------- 面板：從下面滑上來、往下拖關閉 ---------- */

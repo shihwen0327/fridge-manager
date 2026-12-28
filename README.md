@@ -68,7 +68,7 @@ node tools/make-icons.mjs # 重新產生主畫面圖示
 | `js/date.js` | 日本時間的日期計算 |
 | `js/defaults.js` | 預設常買品項和各種設定值 |
 | `js/storage.js` | 存在手機、匯出、匯入 |
-| `js/motion.js` | 動畫曲線和交叉淡化的計算，有自動測試 |
+| `js/motion.js` | 動畫曲線、推移方向、拖曳關閉的計算，有自動測試 |
 | `js/ui.js` | 畫面動畫（換分頁、分段亮塊、面板、提示條、卡片） |
 | `docs/design-ios27.md` | 設計提示詞：仿 iOS 27 的尺寸、動畫、玻璃規則 |
 | `sw.js` | 離線功能 |

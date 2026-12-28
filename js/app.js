@@ -637,7 +637,7 @@ function onMainClick(e) {
     const sign = pushSign(order.indexOf(filter), order.indexOf(f.dataset.val));
     const main = $('#main');
     filter = f.dataset.val;
-    UI.crossfade(main, $('.list', main), () => render(), () => $('.list', main), sign);
+    UI.pushBlock(main, $('.list', main), () => render(), () => $('.list', main), sign);
     return;
   }
   const a = e.target.closest('[data-action]');
