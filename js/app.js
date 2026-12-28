@@ -19,8 +19,11 @@ let view = 'fridge';
 let filter = 'all';
 // 冰箱頁的樣子：scene＝冰箱動畫、list＝卡片清單（記在手機上，下次打開一樣）
 const MODE_KEY = 'fridge-manager-mode';
-let fridgeMode = localStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'scene';
-const openZones = new Set(); // 哪些門開著（fridge／freezer）
+const MODES = ['scene', 'cabinet', 'list'];
+let fridgeMode = MODES.includes(localStorage.getItem(MODE_KEY)) ? localStorage.getItem(MODE_KEY) : 'scene';
+let zoomZone = null; // 目前打開（拉近）的地方：fridge／freezer／room，或 null
+const ZONE_MODE = { fridge: 'scene', freezer: 'scene', room: 'cabinet' };
+const ZONE_NAME = { fridge: '冷藏室', freezer: '冷凍庫', room: '儲物櫃（常溫）' };
 let editingPresets = false;
 let swError = null;
 
@@ -263,8 +266,8 @@ function renderFridge() {
   return `<header class="top"><h1>冰箱</h1>
       <button type="button" class="icon-btn" data-action="settings" aria-label="設定與備份"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
     ${backupBanner()}
-    ${seg('mode', [{ id: 'scene', label: '🧊 冰箱' }, { id: 'list', label: '📋 清單' }], fridgeMode).replace('class="seg"', 'class="seg seg-mode"')}
-    <div class="fridge-body">${fridgeMode === 'scene' ? renderScene() : `
+    ${seg('mode', [{ id: 'scene', label: '🧊 冰箱' }, { id: 'cabinet', label: '🗄️ 儲物櫃' }, { id: 'list', label: '📋 清單' }], fridgeMode).replace('class="seg"', 'class="seg seg-mode"')}
+    <div class="fridge-body">${fridgeMode === 'scene' ? renderScene() : fridgeMode === 'cabinet' ? renderCabinet() : `
     ${seg('filter', filters, filter).replace('class="seg"', 'class="seg seg-filter"')}
     <ul class="list">${list}</ul>`}</div>`;
 }
@@ -278,9 +281,8 @@ function dayTag(expiry) {
 
 function foodToken(i) {
   const u = L.urgency(i.expiry, today());
-  return `<button type="button" class="food ${u}" data-action="food" data-id="${i.id}" data-key="${i.id}"
-    aria-label="${esc(i.name)}，${daysText(i.expiry)}">${foodArt(i.name, i.category)}
-    <span class="food-name">${esc(i.name)}</span>${u !== 'ok' ? `<span class="food-tag ${u}">${dayTag(i.expiry)}</span>` : ''}</button>`;
+  return `<span class="food ${u}" data-key="${i.id}" aria-hidden="true">${foodArt(i.name, i.category)}
+    <span class="food-name">${esc(i.name)}</span>${u !== 'ok' ? `<span class="food-tag ${u}">${dayTag(i.expiry)}</span>` : ''}</span>`;
 }
 
 /** 門上的磁鐵：幾樣、幾樣快過期。 */
@@ -297,75 +299,128 @@ function zoneShelf(items, emptyText) {
   return items.length ? `<div class="shelf">${items.map(foodToken).join('')}</div>` : `<p class="zone-empty">${emptyText}</p>`;
 }
 
+const inZone = (z) => L.visibleInventory(state.inventory, z);
+const zoneOpen = (z) => (zoomZone === z ? 'open' : '');
+
+/** 冰箱：上冷藏（門往左開闔）、下冷凍（抽屜）。 */
 function renderScene() {
-  const inZone = (z) => L.visibleInventory(state.inventory, z);
   const fr = inZone('fridge');
   const fz = inZone('freezer');
-  const rm = inZone('room');
-  const isOpen = (z) => openZones.has(z);
-  return `<div class="scene">
+  const open = zoomZone && ZONE_MODE[zoomZone] === 'scene';
+  return `<div class="scene ${open ? 'zoomed' : ''}">
     <div class="fridge-box">
-      <section class="zone zone-fridge ${isOpen('fridge') ? 'open' : ''}" data-zone="fridge">
-        <div class="zone-inside">
-          <button type="button" class="zone-close" data-action="toggle-zone" data-zone="fridge">關門</button>
-          ${zoneShelf(fr, '冷藏室空空的')}
-        </div>
-        <button type="button" class="door" data-action="toggle-zone" data-zone="fridge" aria-expanded="${isOpen('fridge')}"
-          aria-label="冷藏室，${fr.length} 樣，點一下打開"><span class="door-panel">
-          <span class="door-label">冷藏</span>${zoneMagnet(fr)}<span class="handle"></span></span></button>
+      <section class="zone zone-fridge ${zoneOpen('fridge')}" data-zone="fridge">
+        <div class="zone-inside">${zoneShelf(fr, '冷藏室空空的')}</div>
+        <button type="button" class="door" data-action="toggle-zone" data-zone="fridge" aria-expanded="${zoomZone === 'fridge'}" aria-label="冷藏室，${fr.length} 樣">
+          <span class="door-panel">
+            <span class="door-face door-front"><span class="door-label">冷藏</span>${zoneMagnet(fr)}<span class="handle"></span></span>
+            <span class="door-face door-back"><span class="door-pocket"></span><span class="door-pocket"></span><span class="door-pocket"></span></span>
+          </span></button>
       </section>
-      <section class="zone zone-freezer ${isOpen('freezer') ? 'open' : ''}" data-zone="freezer">
-        <div class="tray"><div class="tray-in">${zoneShelf(fz, '冷凍庫空空的')}</div></div>
-        <button type="button" class="drawer" data-action="toggle-zone" data-zone="freezer" aria-expanded="${isOpen('freezer')}"
-          aria-label="冷凍庫，${fz.length} 樣，點一下${isOpen('freezer') ? '收起' : '拉開'}"><span class="handle-h"></span>
-          <span class="door-label">冷凍${isOpen('freezer') ? '・點一下收起' : ''}</span>${zoneMagnet(fz)}</button>
+      <section class="zone zone-freezer ${zoneOpen('freezer')}" data-zone="freezer">
+        <div class="zone-inside">${zoneShelf(fz, '冷凍庫空空的')}</div>
+        <button type="button" class="drawer" data-action="toggle-zone" data-zone="freezer" aria-expanded="${zoomZone === 'freezer'}" aria-label="冷凍庫，${fz.length} 樣">
+          <span class="handle-h"></span><span class="door-label">冷凍</span>${zoneMagnet(fz)}</button>
       </section>
     </div>
-    <section class="basket-zone" data-zone="room">
-      <div class="basket-items">${rm.map(foodToken).join('')}</div>
-      <div class="basket" aria-hidden="true"><svg viewBox="0 0 96 60"><path d="M4 8h88l-10 48q-1 4-5 4h-58q-4 0-5-4z" fill="#d9a066" stroke="#7a4f2a" stroke-width="2.4" stroke-linejoin="round"/>
-        <path d="M10 22h76M14 38h68M30 8l4 52M48 8v52M66 8l-4 52" stroke="#a8743f" stroke-width="2" fill="none"/>
-        <rect x="2" y="4" width="92" height="9" rx="4.5" fill="#c98b4f" stroke="#7a4f2a" stroke-width="2.4"/></svg></div>
-      <span class="zone-label">常溫${rm.length ? `・${rm.length} 樣` : ''}</span>
-    </section>
   </div>
-  <p class="note">點冰箱門打開，點食材可以選用完或丟掉。</p>`;
+  ${open ? zoomView(zoomZone) : ''}
+  <p class="note">點門打開，食材會排成清單；點門或空白處關起來。</p>`;
 }
 
-/** 開門／關門（只改畫面上的樣子，不重畫，門的動畫才會順）。 */
-function toggleZone(zone) {
+/** 儲物櫃（常溫）：兩扇拉門往左右滑開。 */
+function renderCabinet() {
+  const rm = inZone('room');
+  const open = zoomZone === 'room';
+  return `<div class="scene ${open ? 'zoomed' : ''}">
+    <div class="cabinet-box">
+      <section class="zone zone-room ${zoneOpen('room')}" data-zone="room">
+        <div class="zone-inside">${zoneShelf(rm, '儲物櫃空空的')}</div>
+        <button type="button" class="slide-doors" data-action="toggle-zone" data-zone="room" aria-expanded="${zoomZone === 'room'}" aria-label="儲物櫃，${rm.length} 樣">
+          <span class="slide-door left"><span class="pull"></span></span>
+          <span class="slide-door right"><span class="pull"></span></span>
+          <span class="cabinet-magnets">${zoneMagnet(rm)}</span></button>
+      </section>
+      <div class="cabinet-legs" aria-hidden="true"><span></span><span></span></div>
+    </div>
+  </div>
+  ${open ? zoomView('room') : ''}
+  <p class="note">點拉門打開，食材會排成清單；點門或空白處關起來。</p>`;
+}
+
+/** 拉近之後的清單：圖＋名字＋剩幾天＋用完／丟掉。門（或拉門、抽屜）留在旁邊，點門或空白處關起來。 */
+function zoomView(zone) {
+  const items = inZone(zone);
+  const rows = items.map((i) => {
+    const u = L.urgency(i.expiry, today());
+    return `<li class="zrow ${u}" data-key="z-${i.id}" data-id="${i.id}"><span class="zrow-bg"></span>
+      ${foodArt(i.name, i.category)}
+      <button type="button" class="zrow-main" data-action="edit-item" data-id="${i.id}">
+        <b>${esc(i.name)} <span class="muted">${esc(i.qty)}${esc(i.unit)}</span></b>
+        <span class="zrow-days ${u}">${daysText(i.expiry)}</span></button>
+      <span class="zrow-btns">
+        <button type="button" class="btn btn-primary" data-action="used" data-id="${i.id}">用完</button>
+        <button type="button" class="btn" data-action="discard" data-id="${i.id}">丟掉</button></span></li>`;
+  }).join('');
+  return `<div class="zoom-view zoom-${zone}" data-zoom="${zone}" role="dialog" aria-label="${ZONE_NAME[zone]}">
+    <span class="zoom-bg"></span>
+    <span class="zoom-door" aria-hidden="true"></span>${zone === 'room' ? '<span class="zoom-door right" aria-hidden="true"></span>' : ''}
+    <div class="zoom-in" tabindex="-1">
+      <div class="zoom-head"><b>${ZONE_NAME[zone]}</b><span class="muted">${items.length} 樣・點門或空白處關起來</span></div>
+      ${rows ? `<ul class="zoom-list">${rows}</ul>` : '<p class="zoom-empty">空空的，到「加入」放東西進來吧</p>'}
+    </div></div>`;
+}
+
+/** 打開：門開闔／抽屜拉出／拉門滑開，同時畫面拉近、食材從架上移到清單。 */
+function openZone(zone) {
+  if (zoomZone || closing || $('.blockold, .pushold')) return; // 關門中、換頁動畫中先不開
   const el = $(`.zone[data-zone="${zone}"]`);
   if (!el) return;
-  const open = !openZones.has(zone);
-  if (open) openZones.add(zone); else openZones.delete(zone);
-  el.classList.toggle('open', open);
-  const btn = $('.door, .drawer', el);
-  btn.setAttribute('aria-expanded', String(open));
-  if (zone === 'freezer') {
-    $('.door-label', btn).textContent = open ? '冷凍・點一下收起' : '冷凍';
-  }
-  if (open) UI.revealItems(el);
+  zoomZone = zone;
+  el.classList.add('open');
+  $('[data-action="toggle-zone"]', el)?.setAttribute('aria-expanded', 'true');
+  const scene = el.closest('.scene');
+  scene.insertAdjacentHTML('afterend', zoomView(zone));
+  const view = scene.nextElementSibling;
+  UI.zoomIn(view, el, scene);
+  $('.zoom-in', view).focus({ preventScroll: true });
 }
 
-/** 點冰箱裡的食材：大圖＋用完／丟掉／修改。 */
-function openFoodSheet(id) {
-  const i = state.inventory.find((x) => x.id === id);
-  if (!i) return;
-  const u = L.urgency(i.expiry, today());
-  openSheet(i.name, `<div class="food-detail">${foodArt(i.name, i.category, 'art art-detail')}
-      <div class="food-info"><b>${esc(i.qty)}${esc(i.unit)}・${locLabel(i.location)}</b>
-        <span class="food-days ${u}">${daysText(i.expiry)}</span></div></div>
-    <div class="btn-row">
-      <button type="button" class="btn btn-primary" data-food="used">用完</button>
-      <button type="button" class="btn" data-food="discarded">丟掉</button>
-    </div>
-    <button type="button" class="btn btn-wide" data-food="edit">修改數量、期限、位置</button>`, (e) => {
-    const b = e.target.closest('[data-food]');
-    if (!b) return;
-    if (b.dataset.food === 'edit') { openItemEditor(id); return; }
-    closeSheet();
-    finishItem(id, b.dataset.food);
-  });
+/** 關起來：清單移回架上、畫面拉遠，最後門關上。 */
+let closing = false;
+async function closeZone() {
+  if (!zoomZone || closing) return;
+  const zone = zoomZone;
+  const el = $(`.zone[data-zone="${zone}"]`);
+  const view = $('.zoom-view');
+  // 先改狀態：關門動畫中如果整頁重畫，會直接畫成「關著」，不會卡住
+  zoomZone = null;
+  closing = true;
+  if (view) view.style.pointerEvents = 'none';
+  // 拉遠到一半門就開始關，不會有一段「看不到門」的空檔
+  const shut = setTimeout(() => el?.classList.remove('open'), UI.reduceMotion() ? 0 : 240);
+  // 保險：畫面中途重畫時，舊動畫可能不會回報結束，最多等 0.8 秒
+  if (el && view) await Promise.race([UI.zoomOut(view, el, el.closest('.scene')), new Promise((r) => setTimeout(r, 800))]);
+  clearTimeout(shut);
+  closing = false;
+  if (view?.isConnected) view.remove();
+  if (el?.isConnected) {
+    el.classList.remove('open');
+    $('[data-action="toggle-zone"]', el)?.setAttribute('aria-expanded', 'false');
+    $('[data-action="toggle-zone"]', el)?.focus({ preventScroll: true });
+  }
+}
+
+/** 換頁、換模式前：拉近的畫面直接收掉（不做動畫），舊畫面的複製品才不會跑位。 */
+function dropZoom() {
+  zoomZone = null;
+  $('.zoom-view')?.remove();
+  $('.scene.zoomed')?.classList.remove('zoomed');
+  $('.zone.open')?.classList.remove('open');
+}
+
+function toggleZone(zone) {
+  if (zoomZone) closeZone(); else openZone(zone);
 }
 
 /* ================= 加入頁 ================= */
@@ -438,23 +493,28 @@ async function quickAdd(preset) {
     { label: '修改', fn: () => openItemEditor(item.id) });
 }
 
+const finishing = new Set(); // 正在處理的食材（同一樣連按兩次只算一次）
 async function finishItem(id, status) {
   const item = state.inventory.find((i) => i.id === id);
-  if (!item) return;
-  let next = L.endItem(state, id, status, today());
-  let msg = status === 'used' ? `已記為用完：${item.name}` : `已丟掉：${item.name}`;
-  if (status === 'used') {
-    const add = await confirmDialog(`${item.name} 用完了。\n要加入購物清單嗎？`, '加入', '不用');
+  if (!item || finishing.has(id)) return;
+  finishing.add(id);
+  try {
+    let msg = status === 'used' ? `已記為用完：${item.name}` : `已丟掉：${item.name}`;
+    const add = status === 'used' && await confirmDialog(`${item.name} 用完了。\n要加入購物清單嗎？`, '加入', '不用');
+    const card = $(`.card[data-key="${id}"]`) || $(`.zrow[data-key="z-${id}"]`);
+    if (card) await UI.collapseOut(card);
+    // 動畫完才用「現在的」資料算：中間處理了別樣，也不會被蓋回去
+    if (!state.inventory.some((i) => i.id === id && L.inStock([i]).length)) return;
+    let next = L.endItem(state, id, status, today());
     if (add) {
       const before = next.shopping.length;
       next = L.addShopping(next, L.shoppingFromItem(item, state.presets));
       msg += next.shopping.length > before ? '，已加入購物清單' : '（購物清單上已經有了）';
     }
+    commit(next, msg);
+  } finally {
+    finishing.delete(id);
   }
-  const card = $(`.card[data-key="${id}"]`);
-  if (card) await UI.collapseOut(card);
-  else await UI.popOut($(`.food[data-key="${id}"]`));
-  commit(next, msg);
 }
 
 /** 修改庫存（id 有值）或手動新增（id 為 null）。 */
@@ -729,7 +789,10 @@ let tabBar = null;
 function render({ animate = false, fresh = false } = {}) {
   const main = $('#main');
   const before = animate ? UI.captureLayout(main) : null;
+  const zoomScroll = $('.zoom-in', main)?.scrollTop || 0;
   main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : renderShop();
+  const zin = $('.zoom-in', main);
+  if (zin) zin.scrollTop = zoomScroll;
   if (before) UI.playLayout(main, before);
   UI.segFx(main, { fresh });
   if (tabBar) tabBar.sync();
@@ -740,6 +803,8 @@ function render({ animate = false, fresh = false } = {}) {
 }
 
 function onMainClick(e) {
+  // 拉近時，清單列以外的地方（門、空白、旁邊的邊）都當成「關起來」
+  if (zoomZone && !e.target.closest('.zrow')) { closeZone(); return; }
   const f = e.target.closest('[data-seg="filter"]');
   if (f) {
     if (f.dataset.val === filter) return;
@@ -753,8 +818,9 @@ function onMainClick(e) {
   const m = e.target.closest('[data-seg="mode"]');
   if (m) {
     if (m.dataset.val === fridgeMode) return;
-    const sign = m.dataset.val === 'list' ? -1 : 1;
+    const sign = pushSign(MODES.indexOf(fridgeMode), MODES.indexOf(m.dataset.val));
     const main = $('#main');
+    dropZoom();
     fridgeMode = m.dataset.val;
     localStorage.setItem(MODE_KEY, fridgeMode);
     UI.pushBlock(main, $('.fridge-body', main), () => render(), () => $('.fridge-body', main), sign);
@@ -767,7 +833,6 @@ function onMainClick(e) {
     case 'settings': return openSettings();
     case 'edit-item': return openItemEditor(id);
     case 'toggle-zone': return toggleZone(a.dataset.zone);
-    case 'food': return openFoodSheet(id);
     case 'used': return finishItem(id, 'used');
     case 'discard': return finishItem(id, 'discarded');
     case 'quick-add': return quickAdd(state.presets.find((p) => p.id === id));
@@ -796,12 +861,14 @@ function onMainClick(e) {
 
 function init() {
   $('#main').addEventListener('click', onMainClick);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && zoomZone && !$('.sheet-wrap:not([hidden]), dialog[open]')) closeZone(); });
   UI.installPress();
   tabBar = UI.installTabBar($('#tabs'), {
     getIndex: () => VIEWS.indexOf(view),
     onSelect: (i) => {
       const sign = pushSign(VIEWS.indexOf(view), i);
       hideToast(true);
+      dropZoom();
       UI.pushPage($('#main'), () => {
         view = VIEWS[i];
         editingPresets = false;
