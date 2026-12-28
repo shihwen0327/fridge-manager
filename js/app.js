@@ -4,6 +4,7 @@ import { todayJST, addDays, shortDate, isValidDate, daysBetween } from './date.j
 import { LOCATIONS, STORES, CATEGORIES, FALLBACK, BACKUP_REMIND_DAYS, DEFAULT_KEYWORDS } from './defaults.js';
 import * as L from './logic.js';
 import { loadState, saveState, askPersist, exportBackup, readBackupFile } from './storage.js';
+import * as UI from './ui.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const today = () => todayJST();
@@ -38,18 +39,25 @@ function commit(next, message, extra) {
   undoSnapshot = state;
   state = next;
   saveState(state);
-  render();
+  render({ animate: true });
   if (message) showToast(message, extra);
 }
 
+let toastToken = 0;
+
 function showToast(message, extra) {
   const t = $('#toast');
+  const replacing = !t.hidden && !t.classList.contains('leaving');
+  toastToken++;
+  t.classList.remove('leaving');
   t.innerHTML = `<span class="toast-msg">${esc(message)}</span>
     <span class="toast-btns">
       ${extra ? `<button type="button" data-toast="extra">${esc(extra.label)}</button>` : ''}
       ${undoSnapshot ? '<button type="button" data-toast="undo">復原</button>' : ''}
     </span>`;
   t.hidden = false;
+  t.getAnimations().forEach((x) => x.cancel());
+  UI.toastIn(t, replacing);
   t.onclick = (e) => {
     const b = e.target.closest('[data-toast]');
     if (!b) return;
@@ -61,9 +69,19 @@ function showToast(message, extra) {
   toastTimer = setTimeout(hideToast, 6000);
 }
 
-function hideToast() {
-  $('#toast').hidden = true;
+function hideToast(instant = false) {
+  const t = $('#toast');
   clearTimeout(toastTimer);
+  if (t.hidden) return;
+  const token = ++toastToken;
+  if (instant) { t.hidden = true; return; }
+  t.classList.add('leaving');
+  UI.toastOut(t).then(() => {
+    if (token !== toastToken) return;
+    t.hidden = true;
+    t.classList.remove('leaving');
+    t.getAnimations().forEach((a) => a.cancel());
+  });
 }
 
 function undo() {
@@ -71,7 +89,7 @@ function undo() {
   state = undoSnapshot;
   undoSnapshot = null;
   saveState(state);
-  render();
+  render({ animate: true });
   showToast('已復原');
 }
 
@@ -87,27 +105,55 @@ function confirmDialog(message, okLabel = '確定', cancelLabel = '取消', dang
         <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ans="yes">${esc(okLabel)}</button>
       </div></div>`;
     d.hidden = false;
+    d.getAnimations().forEach((x) => x.cancel());
+    const card = $('.dialog-card', d);
+    UI.dialogIn(d, card);
     d.onclick = (e) => {
       const b = e.target.closest('[data-ans]');
       if (!b) return;
-      d.hidden = true;
-      d.innerHTML = '';
+      d.onclick = null;
       resolve(b.dataset.ans === 'yes');
+      UI.dialogOut(d, card).then(() => {
+        if ($('.dialog-card', d) !== card) return; // 已經開了新的對話框
+        d.hidden = true;
+        d.innerHTML = '';
+        d.getAnimations().forEach((a) => a.cancel());
+      });
     };
   });
 }
 
 /* ================= 下方滑出的面板 ================= */
 
+let sheetToken = 0;
+let sheetOrigin = null;
+
 function openSheet(title, bodyHtml, onClick, onInput) {
   const s = $('#sheet');
-  s.innerHTML = `<div class="sheet-backdrop" data-close></div>
+  const alreadyOpen = !s.hidden && !s.classList.contains('closing');
+  sheetToken++;
+  s.classList.remove('closing');
+  if (alreadyOpen) {
+    // 面板已經開著（例如收據的下一步）：只換內容
+    $('.sheet-head h2', s).textContent = title;
+    $('.sheet-panel', s).setAttribute('aria-label', title);
+    $('.sheet-body', s).innerHTML = bodyHtml;
+    $('.sheet-panel', s).scrollTop = 0;
+    UI.sheetSwap($('.sheet-panel', s));
+  } else {
+    sheetOrigin = UI.lastPressed();
+    s.innerHTML = `<div class="sheet-backdrop" data-close></div>
     <div class="sheet-panel glass" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-      <div class="sheet-head"><h2>${esc(title)}</h2>
+      <div class="sheet-head"><div class="grabber" aria-hidden="true"></div><h2>${esc(title)}</h2>
         <button type="button" class="icon-btn" data-close aria-label="關閉">✕</button></div>
       <div class="sheet-body">${bodyHtml}</div>
     </div>`;
-  s.hidden = false;
+    s.hidden = false;
+    const panel = $('.sheet-panel', s);
+    const backdrop = $('.sheet-backdrop', s);
+    UI.sheetIn(panel, backdrop, sheetOrigin);
+    UI.attachSheetDrag(panel, $('.sheet-head', s), backdrop, () => closeSheet(true));
+  }
   s.onclick = (e) => {
     if (e.target.closest('[data-close]')) return closeSheet();
     onClick && onClick(e);
@@ -116,10 +162,18 @@ function openSheet(title, bodyHtml, onClick, onInput) {
   s.onchange = (e) => onInput && onInput(e);
 }
 
-function closeSheet() {
+function closeSheet(fromDrag = false) {
   const s = $('#sheet');
-  s.hidden = true;
-  s.innerHTML = '';
+  if (s.hidden || s.classList.contains('closing')) return;
+  const token = ++sheetToken;
+  s.classList.add('closing');
+  const origin = !fromDrag && sheetOrigin && sheetOrigin.isConnected ? sheetOrigin : null;
+  UI.sheetOut($('.sheet-panel', s), $('.sheet-backdrop', s), origin).then(() => {
+    if (token !== sheetToken) return;
+    s.hidden = true;
+    s.innerHTML = '';
+    s.classList.remove('closing');
+  });
 }
 
 /* 表單小零件 */
@@ -187,7 +241,7 @@ function renderFridge() {
   const list = items.length
     ? items.map((i) => {
       const u = L.urgency(i.expiry, today());
-      return `<li class="card ${u}">
+      return `<li class="card ${u}" data-key="${i.id}">
         <button type="button" class="card-main" data-action="edit-item" data-id="${i.id}">
           <span class="card-title">${u !== 'ok' ? `<span class="dot ${u}"></span>` : ''}${esc(i.name)}
             <span class="muted">${esc(i.qty)}${esc(i.unit)}・${locLabel(i.location)}</span></span>
@@ -217,7 +271,7 @@ function renderAdd() {
   const head = `<header class="top"><h1>${editingPresets ? '編輯常買品項' : '加入'}</h1>
     <button type="button" class="text-btn" data-action="toggle-edit">${editingPresets ? '完成' : '✏️ 編輯'}</button></header>`;
   if (editingPresets) {
-    const rows = state.presets.map((p, idx) => `<li class="row">
+    const rows = state.presets.map((p, idx) => `<li class="row" data-key="${p.id}">
       <div class="row-text"><b>${esc(p.name)}</b><span class="muted">${presetSummary(p)}</span></div>
       <div class="row-btns">
         <button type="button" class="icon-btn" data-action="preset-up" data-id="${p.id}" ${idx === 0 ? 'disabled' : ''} aria-label="往上">↑</button>
@@ -243,7 +297,7 @@ function renderShop() {
   const groups = STORES.map((st) => {
     const rows = open.filter((s) => s.store === st.id);
     if (!rows.length) return '';
-    return `<section><h2 class="group">${st.label}</h2><ul class="list">${rows.map((s) => `<li class="row">
+    return `<section><h2 class="group">${st.label}</h2><ul class="list">${rows.map((s) => `<li class="row" data-key="${s.id}">
       <button type="button" class="check" data-action="buy" data-id="${s.id}" aria-label="已買 ${esc(s.name)}"></button>
       <div class="row-text"><b>${esc(s.name)} <span class="muted">${esc(s.qty)}${esc(unitOf(s.name))}</span></b>
         ${have.has(s.name) ? '<span class="badge">🏠 家裡還有</span>' : ''}</div>
@@ -252,7 +306,7 @@ function renderShop() {
   }).join('');
   const bought = state.shopping.filter((s) => s.bought);
   const boughtHtml = bought.length ? `<section><h2 class="group">已買（${bought.length}）</h2>
-    <ul class="list">${bought.map((s) => `<li class="row done"><span class="check checked">✓</span>
+    <ul class="list">${bought.map((s) => `<li class="row done" data-key="${s.id}"><span class="check checked">✓</span>
       <div class="row-text"><b>${esc(s.name)}</b></div></li>`).join('')}</ul>
     <button type="button" class="btn btn-wide" data-action="clear-bought">清除已買</button></section>` : '';
   return `<header class="top"><h1>購物清單</h1>
@@ -289,6 +343,7 @@ async function finishItem(id, status) {
       msg += next.shopping.length > before ? '，已加入購物清單' : '（購物清單上已經有了）';
     }
   }
+  await UI.collapseOut($(`.card[data-key="${id}"]`));
   commit(next, msg);
 }
 
@@ -557,10 +612,16 @@ async function importFile(file) {
 
 /* ================= 主畫面 ================= */
 
-function render() {
+const VIEWS = ['fridge', 'add', 'shop'];
+let tabBar = null;
+
+/** 重畫畫面。animate：資料變動時，讓卡片滑到新位置、新卡片長出來。 */
+function render({ animate = false } = {}) {
   const main = $('#main');
+  const before = animate ? UI.captureLayout(main) : null;
   main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : renderShop();
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.view === view));
+  if (before) UI.playLayout(main, before);
+  if (tabBar) tabBar.sync();
   const expiredCount = L.inStock(state.inventory).filter((i) => L.urgency(i.expiry, today()) !== 'ok').length;
   const badge = $('#fridge-badge');
   badge.textContent = expiredCount || '';
@@ -592,7 +653,8 @@ function onMainClick(e) {
     case 'shop-new': return openShopEditor();
     case 'del-shop': {
       const s = state.shopping.find((x) => x.id === id);
-      return commit(L.removeShopping(state, id), `已從清單刪除：${s ? s.name : ''}`);
+      UI.collapseOut(a.closest('.row')).then(() => commit(L.removeShopping(state, id), `已從清單刪除：${s ? s.name : ''}`));
+      return;
     }
     case 'buy': {
       const r = L.buyShopping(state, id, today());
@@ -606,14 +668,17 @@ function onMainClick(e) {
 
 function init() {
   $('#main').addEventListener('click', onMainClick);
-  $('#tabs').addEventListener('click', (e) => {
-    const t = e.target.closest('.tab');
-    if (!t) return;
-    view = t.dataset.view;
-    editingPresets = false;
-    hideToast();
-    render();
-    window.scrollTo(0, 0);
+  UI.installPressGlow();
+  tabBar = UI.installTabBar($('#tabs'), {
+    getIndex: () => VIEWS.indexOf(view),
+    onSelect: (i) => {
+      view = VIEWS[i];
+      editingPresets = false;
+      hideToast(true);
+      window.scrollTo(0, 0);
+      render();
+      UI.pageIn($('#main'));
+    },
   });
   $('#import-file').addEventListener('change', (e) => {
     const file = e.target.files[0];

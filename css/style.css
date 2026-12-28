@@ -19,13 +19,20 @@
   --green: #34c759;
 
   /* 玻璃材質 */
-  --glass: rgba(255, 255, 255, 0.62);
-  --glass-strong: rgba(250, 250, 252, 0.82);
+  --glass: rgba(255, 255, 255, 0.55);
+  --glass-strong: rgba(250, 250, 252, 0.8);
   --glass-edge: rgba(255, 255, 255, 0.75);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
-  --blur: blur(24px) saturate(180%);
+  --glass-shadow: 0 8px 30px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --blur: blur(20px) saturate(190%);
+  --rim-hi: rgba(255, 255, 255, 0.95);   /* 玻璃邊緣反光（左上） */
+  --rim-lo: rgba(255, 255, 255, 0.45);   /* 玻璃邊緣反光（右下） */
+  --top-hi: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --lens: rgba(120, 120, 128, 0.16);       /* 分頁鏡片 */
+  --lens-lifted: rgba(255, 255, 255, 0.7);
+  --glow: rgba(255, 255, 255, 0.55);       /* 按下時的亮光 */
 
-  --tabs-h: 64px;
+  --tabs-h: 62px;
+  --tabs-bottom: max(16px, calc(env(safe-area-inset-bottom) - 4px));
   --r-card: 26px;
   --r-ctl: 999px;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
@@ -47,16 +54,22 @@
     --orange-bg: rgba(255, 159, 10, 0.18);
     --green: #30d158;
 
-    --glass: rgba(44, 44, 46, 0.55);
-    --glass-strong: rgba(36, 36, 38, 0.8);
+    --glass: rgba(40, 40, 44, 0.5);
+    --glass-strong: rgba(36, 36, 38, 0.78);
     --glass-edge: rgba(255, 255, 255, 0.14);
-    --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --glass-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+    --rim-hi: rgba(255, 255, 255, 0.5);
+    --rim-lo: rgba(255, 255, 255, 0.15);
+    --top-hi: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --lens: rgba(255, 255, 255, 0.12);
+    --lens-lifted: rgba(255, 255, 255, 0.24);
+    --glow: rgba(255, 255, 255, 0.35);
   }
 }
 
 /* iOS 27：降低透明度／增加對比時，玻璃變成不透明 */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root { --glass: var(--card); --glass-strong: var(--card); --blur: none; }
+  :root { --glass: var(--card); --glass-strong: var(--card); --blur: none; --rim-hi: var(--line); --rim-lo: var(--line); }
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -73,8 +86,8 @@ body {
 }
 
 button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
-button { cursor: pointer; transition: transform 0.15s ease, background-color 0.15s ease, opacity 0.15s ease; }
-button:active { transform: scale(0.96); }
+/* 放開時用 snappy 彈簧彈回（曲線由 js/ui.js 算好放進 --snappy） */
+button { cursor: pointer; transition: transform var(--snappy-ms, 300ms) var(--snappy, ease), background-color 0.15s ease, opacity 0.15s ease, color 0.15s ease; }
 button:disabled { opacity: 0.25; }
 svg { display: block; }
 
@@ -92,13 +105,37 @@ main {
 .note { color: var(--muted); font-size: 13px; margin: 8px 6px 14px; }
 .empty { text-align: center; color: var(--muted); padding: 56px 12px; list-style: none; }
 
-/* 玻璃材質共用 */
+/* 玻璃材質共用：半透明＋模糊加深顏色＋邊緣反光＋頂部高光＋柔和陰影 */
 .glass {
   background: var(--glass);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
-  box-shadow: var(--glass-shadow), inset 0 0.5px 0 var(--glass-edge), inset 0 0 0 0.5px var(--glass-edge);
+  box-shadow: var(--glass-shadow), var(--top-hi), inset 0 0 0 0.5px var(--glass-edge);
 }
+/* 邊緣反光：1px 漸層邊框（左上亮、中間淡、右下微亮） */
+.glass:not(.sheet-panel)::before, .top .icon-btn::before, .top .text-btn::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 2;
+  background: linear-gradient(135deg, var(--rim-hi) 0%, rgba(255, 255, 255, 0) 38%, rgba(255, 255, 255, 0) 62%, var(--rim-lo) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* 按下：縮小，亮光從手指的位置散開 */
+:is(.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner) {
+  position: relative; overflow: hidden; isolation: isolate;
+}
+:is(.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner)::after {
+  content: ""; position: absolute; left: var(--px, 50%); top: var(--py, 50%); z-index: -1;
+  width: 240%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, var(--glow) 0%, rgba(255, 255, 255, 0) 62%);
+  transform: translate(-50%, -50%) scale(0); opacity: 0;
+  transition: transform 0.5s ease-out, opacity 0.45s ease-out;
+}
+:is(.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner).pressing::after { transform: translate(-50%, -50%) scale(1); opacity: 1; transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.06s; }
+.pressing { transform: scale(0.96); transition-duration: 0.12s; transition-timing-function: ease-out; }
+.big.pressing { transform: scale(0.94); }
+.big { --glow: rgba(120, 120, 128, 0.22); }
 
 /* 按鈕（膠囊形） */
 .btn {
@@ -116,11 +153,13 @@ main {
   min-width: 44px; min-height: 44px; border: none; background: transparent; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center; font-size: 20px; color: var(--text);
 }
-.top .icon-btn, .sheet-head .icon-btn {
+.top .icon-btn {
   background: var(--glass);
   -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
-  box-shadow: inset 0 0 0 0.5px var(--glass-edge), 0 2px 10px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--top-hi), inset 0 0 0 0.5px var(--glass-edge), 0 2px 10px rgba(0, 0, 0, 0.08);
 }
+/* 面板本身是玻璃，裡面的按鈕不再疊玻璃 */
+.sheet-head .icon-btn { background: var(--fill); }
 .icon-btn svg { width: 22px; height: 22px; }
 .text-btn {
   min-height: 44px; padding: 0 16px; border: none; border-radius: var(--r-ctl); color: var(--tint); font-weight: 600; font-size: 17px;
@@ -184,25 +223,43 @@ main {
   min-height: 92px; border-radius: 24px; border: none; background: var(--card);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px;
 }
-.big:active { transform: scale(0.94); background: var(--fill); }
 .big-name { font-size: 19px; font-weight: 600; }
 .big-sub { font-size: 12px; color: var(--muted); }
 
-/* 下方分頁：浮起來的玻璃膠囊（iOS 26/27 Tab Bar） */
+/* 下方分頁：iOS 27 量測尺寸（高 62、每格 86、鏡片 94×54），見 docs/design-ios27.md */
 .tabs {
-  position: fixed; z-index: 10; left: 50%; transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom) + 10px);
-  width: min(calc(100% - 40px), 420px); height: var(--tabs-h);
-  display: flex; gap: 4px; padding: 4px; border-radius: var(--r-ctl);
+  position: fixed; z-index: 10; left: 50%; transform: translateX(-50%); transform-origin: 50% 100%;
+  bottom: var(--tabs-bottom);
+  width: calc(86px * 3 + 8px); max-width: calc(100% - 42px); height: var(--tabs-h);
+  display: flex; align-items: center; padding: 0 4px; border-radius: var(--r-ctl);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transition: height var(--smooth-ms, 400ms) var(--smooth, ease);
+}
+.tab-lens {
+  position: absolute; left: 0; top: 50%; width: 94px; height: 54px; margin-top: -27px; border-radius: 27px;
+  background: var(--lens); pointer-events: none; z-index: 0; will-change: transform;
+  transition: height var(--smooth-ms, 400ms) var(--smooth, ease), margin-top var(--smooth-ms, 400ms) var(--smooth, ease),
+    background-color 0.2s ease, box-shadow 0.25s ease;
+}
+/* 按住時鏡片浮起：變亮、有陰影和反光 */
+.tabs.pressed .tab-lens {
+  background: var(--lens-lifted);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), var(--top-hi), inset 0 0 0 0.5px var(--glass-edge);
 }
 .tab {
-  position: relative; flex: 1; border: none; border-radius: var(--r-ctl); background: transparent;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-  font-size: 11px; font-weight: 600; color: var(--text);
+  position: relative; z-index: 1; flex: 0 0 86px; height: 54px; border: none; border-radius: 27px; background: transparent;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0;
+  font-size: 11px; font-weight: 600; color: var(--text); transition: color 0.2s ease, height var(--smooth-ms, 400ms) var(--smooth, ease);
 }
-.tab:active { transform: scale(0.94); }
 .tab svg { width: 26px; height: 26px; }
-.tab.on { color: var(--tint); background: var(--fill); }
+.tab-label { transition: opacity 0.2s ease; }
+.tab.on, .tab.hover { color: var(--tint); }
+/* 往下捲時縮小 */
+.tabs.mini { height: 48px; }
+.tabs.mini .tab { height: 40px; }
+.tabs.mini .tab-lens { height: 40px; margin-top: -20px; border-radius: 20px; }
+.tabs.mini .tab-label { opacity: 0; height: 0; overflow: hidden; }
+.tabs.mini .tab svg { width: 24px; height: 24px; }
 .tab-badge {
   position: absolute; top: 4px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--red); color: #fff; font-size: 11px; line-height: 18px; font-weight: 700;
@@ -211,34 +268,36 @@ main {
 /* 提示條（含復原）：玻璃膠囊，浮在分頁上方 */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 20;
-  bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom) + 20px);
+  bottom: calc(var(--tabs-bottom) + var(--tabs-h) + 12px);
+  transition: bottom var(--smooth-ms, 400ms) var(--smooth, ease);
   width: min(calc(100% - 32px), 600px);
   background: var(--glass-strong); border-radius: 28px; padding: 6px 6px 6px 18px;
-  display: flex; align-items: center; gap: 8px; animation: pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  display: flex; align-items: center; gap: 8px;
 }
+body.tabs-mini .toast { bottom: calc(var(--tabs-bottom) + 48px + 12px); }
 .toast[hidden] { display: none; }
 .toast-msg { flex: 1; font-size: 15px; font-weight: 500; }
 .toast-btns { display: flex; gap: 4px; }
 .toast button { min-height: 44px; padding: 0 14px; border: none; border-radius: var(--r-ctl); background: var(--fill); color: var(--tint); font-weight: 600; font-size: 15px; }
-@keyframes pop { from { opacity: 0; transform: translate(-50%, 12px) scale(0.96); } }
 
 /* 下方浮起的玻璃面板（Sheet） */
 .sheet { position: fixed; inset: 0; z-index: 30; }
 .sheet[hidden], .dialog[hidden] { display: none; }
-.sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.28); animation: fade 0.2s ease-out; }
+.sheet.closing { pointer-events: none; }
+.sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.28); }
 .sheet-panel {
   position: absolute; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px);
   max-height: calc(92vh - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior: contain;
   max-width: 624px; margin: 0 auto; border-radius: 36px;
-  padding: 0 16px 20px; animation: up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
-  background: var(--glass-strong);
+  padding: 0 16px 20px;
+  background: var(--glass-strong); transform-origin: 50% 50%; will-change: transform;
 }
-.sheet-panel::before { /* 拖曳把手 */
-  content: ""; display: block; width: 36px; height: 5px; border-radius: 3px; background: var(--muted); opacity: 0.5; margin: 8px auto 0;
+/* 上方把手：可以往下拖來關掉面板 */
+.sheet-head {
+  position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 20px 0 6px; z-index: 3;
+  touch-action: none; cursor: grab;
 }
-@keyframes up { from { transform: translateY(60px); opacity: 0; } }
-@keyframes fade { from { opacity: 0; } }
-.sheet-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 6px 0 4px; z-index: 1; }
+.grabber { position: absolute; top: 7px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--muted); opacity: 0.5; }
 .sheet-head h2 { margin: 0; font-size: 20px; font-weight: 700; }
 
 .field { margin: 14px 0; }
@@ -262,10 +321,8 @@ hr { border: none; border-top: 0.5px solid var(--line); margin: 18px 0; }
 /* 確認視窗（Alert） */
 .dialog {
   position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center; padding: 24px;
-  animation: fade 0.18s ease-out;
 }
-.dialog-card { width: 100%; max-width: 340px; border-radius: 34px; padding: 22px 18px 18px; background: var(--glass-strong); animation: pop2 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
-@keyframes pop2 { from { opacity: 0; transform: scale(1.08); } }
+.dialog-card { position: relative; width: 100%; max-width: 340px; border-radius: 34px; padding: 22px 18px 18px; background: var(--glass-strong); }
 .dialog-msg { font-size: 17px; font-weight: 600; text-align: center; margin: 0 4px 20px; white-space: pre-line; }
 .dialog-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
@@ -282,3 +339,9 @@ textarea:focus { outline: 2px solid var(--tint); }
 .mini-stepper { display: flex; align-items: center; gap: 4px; flex: none; }
 .mini-stepper button { width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--fill); color: var(--tint); font-size: 20px; padding: 0; }
 .mini-stepper span[data-rqv] { min-width: 20px; text-align: center; font-weight: 600; }
+
+/* 手機開「減少動態效果」：不彈跳、不縮放，只保留顏色變化 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+  .pressing, .big.pressing { transform: none !important; }
+}
