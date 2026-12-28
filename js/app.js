@@ -5,6 +5,7 @@ import { LOCATIONS, STORES, CATEGORIES, FALLBACK, BACKUP_REMIND_DAYS, DEFAULT_KE
 import * as L from './logic.js';
 import { loadState, saveState, askPersist, exportBackup, readBackupFile } from './storage.js';
 import * as UI from './ui.js';
+import { pushSign } from './motion.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const today = () => todayJST();
@@ -113,7 +114,7 @@ function confirmDialog(message, okLabel = '確定', cancelLabel = '取消', dang
       if (!b) return;
       d.onclick = null;
       resolve(b.dataset.ans === 'yes');
-      UI.dialogOut(d, card).then(() => {
+      UI.dialogOut(d).then(() => {
         if ($('.dialog-card', d) !== card) return; // 已經開了新的對話框
         d.hidden = true;
         d.innerHTML = '';
@@ -126,7 +127,6 @@ function confirmDialog(message, okLabel = '確定', cancelLabel = '取消', dang
 /* ================= 下方滑出的面板 ================= */
 
 let sheetToken = 0;
-let sheetOrigin = null;
 
 function openSheet(title, bodyHtml, onClick, onInput) {
   const s = $('#sheet');
@@ -140,8 +140,8 @@ function openSheet(title, bodyHtml, onClick, onInput) {
     $('.sheet-body', s).innerHTML = bodyHtml;
     $('.sheet-panel', s).scrollTop = 0;
     UI.sheetSwap($('.sheet-panel', s));
+    UI.segFx(s, { fresh: true });
   } else {
-    sheetOrigin = UI.lastPressed();
     s.innerHTML = `<div class="sheet-backdrop" data-close></div>
     <div class="sheet-panel glass" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet-head"><div class="grabber" aria-hidden="true"></div><h2>${esc(title)}</h2>
@@ -151,7 +151,8 @@ function openSheet(title, bodyHtml, onClick, onInput) {
     s.hidden = false;
     const panel = $('.sheet-panel', s);
     const backdrop = $('.sheet-backdrop', s);
-    UI.sheetIn(panel, backdrop, sheetOrigin);
+    UI.segFx(s, { fresh: true });
+    UI.sheetIn(panel, backdrop);
     UI.attachSheetDrag(panel, $('.sheet-head', s), backdrop, () => closeSheet(true));
   }
   s.onclick = (e) => {
@@ -167,8 +168,7 @@ function closeSheet(fromDrag = false) {
   if (s.hidden || s.classList.contains('closing')) return;
   const token = ++sheetToken;
   s.classList.add('closing');
-  const origin = !fromDrag && sheetOrigin && sheetOrigin.isConnected ? sheetOrigin : null;
-  UI.sheetOut($('.sheet-panel', s), $('.sheet-backdrop', s), origin).then(() => {
+  UI.sheetOut($('.sheet-panel', s), $('.sheet-backdrop', s)).then(() => {
     if (token !== sheetToken) return;
     s.hidden = true;
     s.innerHTML = '';
@@ -615,12 +615,13 @@ async function importFile(file) {
 const VIEWS = ['fridge', 'add', 'shop'];
 let tabBar = null;
 
-/** 重畫畫面。animate：資料變動時，讓卡片滑到新位置、新卡片長出來。 */
-function render({ animate = false } = {}) {
+/** 重畫畫面。animate：資料變動時，讓卡片滑到新位置、新卡片出現。fresh：剛換分頁，分段按鈕的亮塊直接放好。 */
+function render({ animate = false, fresh = false } = {}) {
   const main = $('#main');
   const before = animate ? UI.captureLayout(main) : null;
   main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : renderShop();
   if (before) UI.playLayout(main, before);
+  UI.segFx(main, { fresh });
   if (tabBar) tabBar.sync();
   const expiredCount = L.inStock(state.inventory).filter((i) => L.urgency(i.expiry, today()) !== 'ok').length;
   const badge = $('#fridge-badge');
@@ -631,8 +632,13 @@ function render({ animate = false } = {}) {
 function onMainClick(e) {
   const f = e.target.closest('[data-seg="filter"]');
   if (f) {
+    if (f.dataset.val === filter) return;
+    const order = ['all', ...LOCATIONS.map((l) => l.id)];
+    const sign = pushSign(order.indexOf(filter), order.indexOf(f.dataset.val));
+    const main = $('#main');
     filter = f.dataset.val;
-    return render();
+    UI.crossfade(main, $('.list', main), () => render(), () => $('.list', main), sign);
+    return;
   }
   const a = e.target.closest('[data-action]');
   if (!a) return;
@@ -668,16 +674,18 @@ function onMainClick(e) {
 
 function init() {
   $('#main').addEventListener('click', onMainClick);
-  UI.installPressGlow();
+  UI.installPress();
   tabBar = UI.installTabBar($('#tabs'), {
     getIndex: () => VIEWS.indexOf(view),
     onSelect: (i) => {
-      view = VIEWS[i];
-      editingPresets = false;
+      const sign = pushSign(VIEWS.indexOf(view), i);
       hideToast(true);
-      window.scrollTo(0, 0);
-      render();
-      UI.pageIn($('#main'));
+      UI.pushPage($('#main'), () => {
+        view = VIEWS[i];
+        editingPresets = false;
+        window.scrollTo(0, 0);
+        render({ fresh: true });
+      }, sign);
     },
   });
   $('#import-file').addEventListener('change', (e) => {

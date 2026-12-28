@@ -2,6 +2,12 @@
    大按鈕、單手操作、自動深色模式；手機開「降低透明度」時改成不透明。 */
 
 :root {
+  /* 動畫的時間和曲線（比照記帳 App）：所有動畫都讀這些變數。
+     --mv：位移／縮放的倍數，「減少動態效果」時為 0（只剩 0.2 秒淡化） */
+  --dur-tab: .52s; --ease-tab: cubic-bezier(.45, .05, .25, 1);   /* 換分頁：整頁左右推 */
+  --dur: .38s; --dur-s: .28s; --dur-l: .45s;
+  --ease: cubic-bezier(.25, .8, .25, 1);                          /* 一開始快、慢慢停，不彈跳 */
+  --mv: 1;
   /* iOS 系統色 */
   --bg: #f2f2f7;
   --card: #ffffff;
@@ -27,9 +33,8 @@
   --rim-hi: rgba(255, 255, 255, 0.95);   /* 玻璃邊緣反光（左上） */
   --rim-lo: rgba(255, 255, 255, 0.45);   /* 玻璃邊緣反光（右下） */
   --top-hi: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --seg-on: var(--card);
   --lens: rgba(120, 120, 128, 0.16);       /* 分頁鏡片 */
-  --lens-lifted: rgba(255, 255, 255, 0.7);
-  --glow: rgba(255, 255, 255, 0.55);       /* 按下時的亮光 */
 
   --tabs-h: 62px;
   --tabs-bottom: max(16px, calc(env(safe-area-inset-bottom) - 4px));
@@ -62,9 +67,8 @@
     --rim-lo: rgba(255, 255, 255, 0.15);
     --top-hi: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     --lens: rgba(255, 255, 255, 0.12);
-    --lens-lifted: rgba(255, 255, 255, 0.24);
-    --glow: rgba(255, 255, 255, 0.35);
-  }
+    --seg-on: rgba(255, 255, 255, 0.16);   /* 分段按鈕亮塊（同記帳 App 深色） */
+      }
 }
 
 /* iOS 27：降低透明度／增加對比時，玻璃變成不透明 */
@@ -86,12 +90,14 @@ body {
 }
 
 button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
-/* 放開時用 snappy 彈簧彈回（曲線由 js/ui.js 算好放進 --snappy） */
-button { cursor: pointer; transition: transform var(--snappy-ms, 300ms) var(--snappy, ease), background-color 0.15s ease, opacity 0.15s ease, color 0.15s ease; }
+/* 按下：稍微縮小、變暗（0.1 秒）；放開慢慢回來（--dur-s） */
+button { cursor: pointer; transition: transform var(--dur-s) var(--ease), filter var(--dur-s) var(--ease), background-color var(--dur-s) var(--ease), opacity var(--dur-s) var(--ease), color var(--dur-s) var(--ease); }
+button:not(:disabled):active { transform: scale(calc(1 - .03 * var(--mv))); filter: brightness(.85); transition-duration: .1s; }
 button:disabled { opacity: 0.25; }
 svg { display: block; }
 
 main {
+  position: relative; overflow-x: clip;
   max-width: 640px;
   margin: 0 auto;
   padding: 4px 16px calc(var(--tabs-h) + env(safe-area-inset-bottom) + 110px);
@@ -121,21 +127,7 @@ main {
   mask-composite: exclude;
 }
 
-/* 按下：縮小，亮光從手指的位置散開 */
-:is(.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner) {
-  position: relative; overflow: hidden; isolation: isolate;
-}
-:is(.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner)::after {
-  content: ""; position: absolute; left: var(--px, 50%); top: var(--py, 50%); z-index: -1;
-  width: 240%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle, var(--glow) 0%, rgba(255, 255, 255, 0) 62%);
-  transform: translate(-50%, -50%) scale(0); opacity: 0;
-  transition: transform 0.5s ease-out, opacity 0.45s ease-out;
-}
-:is(.btn, .big, .icon-btn, .text-btn, .seg button, .quick button, .check, .stepper button, .mini-stepper button, .toast button, .banner).pressing::after { transform: translate(-50%, -50%) scale(1); opacity: 1; transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.06s; }
-.pressing { transform: scale(0.96); transition-duration: 0.12s; transition-timing-function: ease-out; }
-.big.pressing { transform: scale(0.94); }
-.big { --glow: rgba(120, 120, 128, 0.22); }
+.top .icon-btn, .top .text-btn { position: relative; }
 
 /* 按鈕（膠囊形） */
 .btn {
@@ -170,8 +162,17 @@ main {
 /* 分段控制（膠囊形） */
 .seg { display: flex; gap: 2px; background: var(--fill); padding: 3px; border-radius: var(--r-ctl); }
 .seg button { flex: 1; min-height: 44px; border: none; border-radius: var(--r-ctl); background: transparent; font-weight: 600; font-size: 15px; }
-.seg button.on { background: var(--card); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04); }
+.seg button.on { background: var(--seg-on); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04); }
 .seg-filter { margin: 6px 0 14px; }
+/* 分段按鈕：選中的亮塊從舊位置滑到新位置（js/ui.js segFx） */
+.seg.hasi { position: relative; }
+.segi {
+  position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: var(--r-ctl); pointer-events: none;
+  background: var(--seg-on); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), var(--top-hi);
+  transform-origin: 0 50%; transition: transform var(--dur-s) var(--ease);
+}
+.seg.hasi > button { position: relative; z-index: 1; }
+.seg.hasi > button.on { background: none; box-shadow: none; }
 
 /* 清單 */
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -226,40 +227,28 @@ main {
 .big-name { font-size: 19px; font-weight: 600; }
 .big-sub { font-size: 12px; color: var(--muted); }
 
-/* 下方分頁：iOS 27 量測尺寸（高 62、每格 86、鏡片 94×54），見 docs/design-ios27.md */
+/* 下方分頁：iOS 27 量測尺寸（高 62、每格 86、亮塊 94×54），見 docs/design-ios27.md
+   點一下：亮塊滑過去（--dur-s），整頁左右推（--dur-tab） */
 .tabs {
-  position: fixed; z-index: 10; left: 50%; transform: translateX(-50%); transform-origin: 50% 100%;
+  position: fixed; z-index: 10; left: 50%; transform: translateX(-50%);
   bottom: var(--tabs-bottom);
   width: calc(86px * 3 + 8px); max-width: calc(100% - 42px); height: var(--tabs-h);
   display: flex; align-items: center; padding: 0 4px; border-radius: var(--r-ctl);
-  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
-  transition: height var(--smooth-ms, 400ms) var(--smooth, ease);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 .tab-lens {
   position: absolute; left: 0; top: 50%; width: 94px; height: 54px; margin-top: -27px; border-radius: 27px;
-  background: var(--lens); pointer-events: none; z-index: 0; will-change: transform;
-  transition: height var(--smooth-ms, 400ms) var(--smooth, ease), margin-top var(--smooth-ms, 400ms) var(--smooth, ease),
-    background-color 0.2s ease, box-shadow 0.25s ease;
-}
-/* 按住時鏡片浮起：變亮、有陰影和反光 */
-.tabs.pressed .tab-lens {
-  background: var(--lens-lifted);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), var(--top-hi), inset 0 0 0 0.5px var(--glass-edge);
+  background: var(--lens); pointer-events: none; z-index: 0;
+  transition: transform var(--dur-s) var(--ease);
 }
 .tab {
   position: relative; z-index: 1; flex: 0 0 86px; height: 54px; border: none; border-radius: 27px; background: transparent;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0;
-  font-size: 11px; font-weight: 600; color: var(--text); transition: color 0.2s ease, height var(--smooth-ms, 400ms) var(--smooth, ease);
+  font-size: 11px; font-weight: 600; color: var(--text);
 }
 .tab svg { width: 26px; height: 26px; }
-.tab-label { transition: opacity 0.2s ease; }
-.tab.on, .tab.hover { color: var(--tint); }
-/* 往下捲時縮小 */
-.tabs.mini { height: 48px; }
-.tabs.mini .tab { height: 40px; }
-.tabs.mini .tab-lens { height: 40px; margin-top: -20px; border-radius: 20px; }
-.tabs.mini .tab-label { opacity: 0; height: 0; overflow: hidden; }
-.tabs.mini .tab svg { width: 24px; height: 24px; }
+.tab.on { color: var(--tint); }
+.tabs .tab:active { transform: scale(calc(1 - .1 * var(--mv))); filter: none; }
 .tab-badge {
   position: absolute; top: 4px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--red); color: #fff; font-size: 11px; line-height: 18px; font-weight: 700;
@@ -269,12 +258,10 @@ main {
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 20;
   bottom: calc(var(--tabs-bottom) + var(--tabs-h) + 12px);
-  transition: bottom var(--smooth-ms, 400ms) var(--smooth, ease);
   width: min(calc(100% - 32px), 600px);
   background: var(--glass-strong); border-radius: 28px; padding: 6px 6px 6px 18px;
   display: flex; align-items: center; gap: 8px;
 }
-body.tabs-mini .toast { bottom: calc(var(--tabs-bottom) + 48px + 12px); }
 .toast[hidden] { display: none; }
 .toast-msg { flex: 1; font-size: 15px; font-weight: 500; }
 .toast-btns { display: flex; gap: 4px; }
@@ -340,8 +327,15 @@ textarea:focus { outline: 2px solid var(--tint); }
 .mini-stepper button { width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--fill); color: var(--tint); font-size: 20px; padding: 0; }
 .mini-stepper span[data-rqv] { min-width: 20px; text-align: center; font-weight: 600; }
 
-/* 手機開「減少動態效果」：不彈跳、不縮放，只保留顏色變化 */
+/* 換分頁時滑走的舊頁（照原樣複製，固定在畫面上） */
+.pushold { position: fixed; top: 0; bottom: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+/* 篩選切換：舊清單疊在原位置淡出；新舊兩層用加亮混合，任何時間點加起來 100%，亮度不會掉 */
+.xfold { position: absolute; left: 16px; right: 16px; pointer-events: none; }
+main.xfing { isolation: isolate; }
+main.xfing > .xfold > *, main.xfing > .xfn { mix-blend-mode: plus-lighter; }
+
+/* 手機開「減少動態效果」：不位移、不縮放，只剩 0.2 秒淡化 */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0.01ms !important; }
-  .pressing, .big.pressing { transform: none !important; }
+  :root { --mv: 0; --dur: .2s; --dur-s: .2s; --dur-l: .2s; --dur-tab: .2s; }
+  .segi, .tab-lens { transition: none !important; }
 }

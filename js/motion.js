@@ -1,59 +1,45 @@
-// 彈簧動畫的計算（不碰畫面，可以測試）。參數說明見 docs/design-ios27.md。
+// 動畫的計算（不碰畫面，可以測試）。做法比照記帳 App（kakeibo）：穩、不彈跳。
+// 時間和曲線的數值放在 css/style.css 最上面（--dur、--ease 等），規則見 docs/design-ios27.md。
 
-export const SPRINGS = {
-  bouncy: { stiffness: 260, damping: 18 }, // 有一點回彈：提示條、對話框、新卡片
-  smooth: { stiffness: 320, damping: 34 }, // 幾乎不回彈：面板長出來、卡片補位
-  snappy: { stiffness: 500, damping: 34 }, // 很快：按鈕按下放開
-  follow: { stiffness: 900, damping: 60 }, // 跟手指：拖曳
-  lens: { stiffness: 420, damping: 28 }, // 分頁鏡片落定：輕輕晃一下（約 4%）
-};
-
-/** 往前算一小段時間 dt（秒），回傳新的位置 x 和速度 v。 */
-export function stepSpring({ x, v }, target, dt, { stiffness, damping, mass = 1 }) {
-  let t = Math.min(dt, 0.1); // 卡頓太久就不要一次跳太多
-  while (t > 1e-9) {
-    const h = Math.min(t, 1 / 240);
-    const a = (-stiffness * (x - target) - damping * v) / mass;
-    v += a * h;
-    x += v * h;
-    t -= h;
-  }
-  return { x, v };
+/** 把 'cubic-bezier(x1, y1, x2, y2)' 變成「時間 t（0～1）→ 進度」的函式；看不懂的字串就當成等速。 */
+export function bezier(css) {
+  const m = /cubic-bezier\(([^)]+)\)/.exec(css || '');
+  if (!m) return (t) => t;
+  const [x1, y1, x2, y2] = m[1].split(',').map(Number);
+  const f = (a, b, u) => 3 * a * u * (1 - u) * (1 - u) + 3 * b * u * u * (1 - u) + u * u * u;
+  return (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 30; i++) {
+      const u = (lo + hi) / 2;
+      if (f(x1, x2, u) < t) lo = u; else hi = u;
+    }
+    return f(y1, y2, (lo + hi) / 2);
+  };
 }
 
-/** 是否已經停下來了。 */
-export function isSettled({ x, v }, target, eps = 0.001) {
-  return Math.abs(x - target) < eps && Math.abs(v) < eps * 10;
+// 交叉淡化：新舊錯開，舊的在前 40% 時間淡出、新的從 30% 開始淡入 → 兩份幾乎不會同時半透明疊在一起（沒有殘影）
+const OUT_END = 0.4;
+const IN_START = 0.3;
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+/** 舊內容在時間 t 的透明度（1 → 0）。 */
+export function fadeOutAt(t) {
+  const u = clamp01(t / OUT_END);
+  return (1 - u) * (1 - u);
 }
 
-/**
- * 把彈簧從 0 走到 1 的過程記錄下來。
- * 回傳 { duration（毫秒）, points（0～1 之間的進度，可能超過 1 代表回彈）, overshoot }
- */
-export function springCurve(params, step = 1 / 60, maxSeconds = 3) {
-  let s = { x: 0, v: 0 };
-  const points = [0];
-  let t = 0;
-  let peak = 0;
-  while (t < maxSeconds) {
-    s = stepSpring(s, 1, step, params);
-    t += step;
-    points.push(s.x);
-    peak = Math.max(peak, s.x);
-    if (isSettled(s, 1)) break;
-  }
-  points[points.length - 1] = 1;
-  return { duration: Math.round(t * 1000), points, overshoot: Math.max(0, peak - 1) };
+/** 新內容在時間 t 的透明度（0 → 1）。 */
+export function fadeInAt(t) {
+  const v = clamp01((t - IN_START) / (1 - IN_START));
+  return 1 - (1 - v) ** 3;
 }
 
-/** 轉成 CSS 的 linear() 曲線，例如 'linear(0, 0.12, ..., 1)'。 */
-export function cssLinear(points) {
-  return `linear(${points.map((p) => +p.toFixed(4)).join(', ')})`;
-}
-
-/** 在一排等寬的格子裡，x 落在第幾格（超出範圍就取最近的一格）。 */
-export function indexAt(x, start, width, count) {
-  return Math.max(0, Math.min(count - 1, Math.floor((x - start) / width)));
+/** 換分頁的方向：往右邊的分頁 → 新頁從右邊進來（-1：舊頁往左推出）；往左 → +1。 */
+export function pushSign(fromIndex, toIndex) {
+  return toIndex > fromIndex ? -1 : 1;
 }
 
 /** 拉超過邊界時的阻力（越拉越難拉）。 */
