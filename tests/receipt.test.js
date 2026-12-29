@@ -164,3 +164,19 @@ test('收據：業務スーパー只買一樣東西時（只有一行部門代�
   const r = L.parseReceipt(['業務スーパー', '○○店', '4902705126558JAN', '000300 ＊明治乳業', 'おいしい¥270', '合計 ¥270'].join('\n'), s.presets);
   assert.deepEqual(r.unknown.map((u) => u.name), ['明治乳業 おいしい']);
 });
+
+test('收據：AI 把 JAN 條碼和品名寫在同一行時，還是抓品名', () => {
+  const s = L.initialState(id);
+  const r = L.parseReceipt([
+    '業務スーパー',
+    '4571228942497JAN 000226 レジ袋4円 ¥4',
+    '4560122840138JAN 000051＊小松菜 ¥159',
+    '4942355267768 JAN 000405 ＊ ハッシュドポテト ¥278',
+    '4902705126558JAN 000300＊明治乳業 おいしい ¥270',
+    '4901516022608JAN 000300＊九州乳業',
+    'くじゅう ¥178',
+    '合計 ¥889',
+  ].join('\n'), s.presets);
+  assert.deepEqual(qtys(r.found), { 葉菜: 1 });
+  assert.deepEqual(r.unknown.map((u) => u.name), ['ハッシュドポテト', '明治乳業 おいしい', '九州乳業 くじゅう']);
+});

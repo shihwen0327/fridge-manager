@@ -295,7 +295,10 @@ export function presetKeywords(p) {
  * 品名被拆成兩行時（000300＊明治乳業／おいしい¥270）接回一行。
  */
 function receiptLines(text) {
-  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // AI 有時把條碼和品名寫在同一行（4902705126558JAN 000300＊明治乳業…）：先拿掉前面的條碼
+  const lines = String(text ?? '').split(/\r?\n/)
+    .map((l) => l.trim().replace(/^[0-9０-９]{8,14}\s*(?:jan|ＪＡＮ)\s*(?=\S)/i, ''))
+    .filter(Boolean);
   // 兩行以上有部門代碼，或有一行部門代碼又有條碼行（只買一樣時），就當成這種格式
   const codes = lines.filter((l) => CODE_ITEM.test(normalizeText(l))).length;
   const coded = codes >= 2 || (codes === 1 && lines.some((l) => BARCODE.test(normalizeText(l))));

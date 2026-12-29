@@ -123,7 +123,7 @@ test('GAS：一天最多認 60 張，隔天重新計算', () => {
 test('GAS：狀態查詢不會洩漏金鑰和密語', () => {
   const { ctx } = load({ props: { ...KEY, MODEL_OK: 'gemini-3.5-flash-lite' } });
   const out = ctx.doGet({}).text;
-  assert.deepEqual(JSON.parse(out), { ok: true, version: '2', keySet: true, passSet: true, model: 'gemini-3.5-flash-lite' });
+  assert.deepEqual(JSON.parse(out), { ok: true, version: '3', keySet: true, passSet: true, model: 'gemini-3.5-flash-lite' });
   assert.ok(!out.includes('secret') && !out.includes('"k"'));
 });
 
