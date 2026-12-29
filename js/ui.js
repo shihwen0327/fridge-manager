@@ -394,7 +394,9 @@ export function zoomIn(view, zone, scene) {
   if (!mv) { anim(view, [{ opacity: 0 }, { opacity: 1 }], { duration: D, easing: E }); return; }
   const o = { duration: D, easing: E, fill: 'backwards' };
   const bg = view.querySelector('.zoom-bg');
-  anim(bg, [{ transform: bgFrom(view, zone), opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }], o);
+  // 冷藏：底色等門轉開（看得到門內側）才淡入；冷凍、儲物櫃一開始就淡入
+  const fade = zone.dataset.zone === 'fridge' ? [{ opacity: 0, offset: 0.2 }, { opacity: 1, offset: 0.6 }] : [{ opacity: 1, offset: 0.35 }];
+  anim(bg, [{ transform: bgFrom(view, zone), opacity: 0 }, ...fade, { transform: 'none', opacity: 1 }], o);
   view.querySelectorAll('.zoom-door').forEach((d) => anim(d, [{ opacity: 0 }, { opacity: 1 }], { ...o, delay: D * 0.5, duration: D * 0.5 }));
   view.querySelectorAll('.zoom-head, .zoom-empty').forEach((el) => anim(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { ...o, delay: D * 0.3, duration: D * 0.7 }));
   view.querySelectorAll('.zrow').forEach((row, k) => {

@@ -307,7 +307,7 @@ function renderScene() {
   const fr = inZone('fridge');
   const fz = inZone('freezer');
   const open = zoomZone && ZONE_MODE[zoomZone] === 'scene';
-  return `<div class="scene ${open ? 'zoomed' : ''}">
+  return `<div class="scene ${open ? 'zoomed' : ''}" data-zoom="${open ? zoomZone : ''}">
     <div class="fridge-box">
       <section class="zone zone-fridge ${zoneOpen('fridge')}" data-zone="fridge">
         <div class="zone-inside">${zoneShelf(fr, '冷藏室空空的')}</div>
@@ -332,7 +332,7 @@ function renderScene() {
 function renderCabinet() {
   const rm = inZone('room');
   const open = zoomZone === 'room';
-  return `<div class="scene ${open ? 'zoomed' : ''}">
+  return `<div class="scene ${open ? 'zoomed' : ''}" data-zoom="${open ? zoomZone : ''}">
     <div class="cabinet-box">
       <section class="zone zone-room ${zoneOpen('room')}" data-zone="room">
         <div class="zone-inside">${zoneShelf(rm, '儲物櫃空空的')}</div>
@@ -380,8 +380,10 @@ function openZone(zone) {
   el.classList.add('open', 'lifted'); // lifted：架上的圖先藏起來（圖正在移到清單）
   $('[data-action="toggle-zone"]', el)?.setAttribute('aria-expanded', 'true');
   const scene = el.closest('.scene');
+  scene.dataset.zoom = zone; // 冷藏：冰箱往右讓位，門轉開時才看得到內側
   scene.insertAdjacentHTML('afterend', zoomView(zone));
   const view = scene.nextElementSibling;
+  placeZoom();
   UI.zoomIn(view, el, scene);
   $('.zoom-in', view).focus({ preventScroll: true });
 }
@@ -422,6 +424,17 @@ function fitScene() {
   // 最下面那行說明字的底部，對齊到分頁列上方 10px（用整頁的位置算，有捲動也一樣）
   const extra = tabs.getBoundingClientRect().top - 10 - (last.getBoundingClientRect().bottom + window.scrollY);
   if (extra > 0) box.style.setProperty('--fill', `${box.offsetHeight + extra}px`);
+}
+
+/** 拉近清單從上方「冰箱／儲物櫃／清單」切換的下面開始，切換才不會被蓋住（捲到看不到切換時就從最上面開始）。 */
+function placeZoom() {
+  const view = $('.zoom-view');
+  const seg = $('.seg-mode');
+  if (!view || !seg) return;
+  view.style.top = '';
+  const top = view.getBoundingClientRect().top; // CSS 原本的位置（瀏海下面 8px）
+  const below = seg.getBoundingClientRect().bottom + 8;
+  if (below > top) view.style.top = `${below}px`;
 }
 
 /** 換頁、換模式前：拉近的畫面直接收掉（不做動畫），舊畫面的複製品才不會跑位。 */
@@ -857,6 +870,7 @@ function render({ animate = false, fresh = false } = {}) {
   const zin = $('.zoom-in', main);
   if (zin) zin.scrollTop = zoomScroll;
   fitScene();
+  placeZoom();
   if (before) UI.playLayout(main, before);
   UI.segFx(main, { fresh });
   if (tabBar) tabBar.sync();
@@ -868,7 +882,7 @@ function render({ animate = false, fresh = false } = {}) {
 
 function onMainClick(e) {
   // 拉近時，清單列以外的地方（門、空白、旁邊的邊）都當成「關起來」
-  if (zoomZone && !e.target.closest('.zrow')) { closeZone(); return; }
+  if (zoomZone && !e.target.closest('.zrow, [data-seg="mode"]')) { closeZone(); return; }
   const f = e.target.closest('[data-seg="filter"]');
   if (f) {
     if (f.dataset.val === filter) return;
