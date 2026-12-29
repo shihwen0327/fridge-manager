@@ -49,6 +49,22 @@ export const DEFAULT_KEYWORDS = {
   冷凍肉: ['冷凍鶏', '冷凍豚', '冷凍牛', '冷凍肉'],
 };
 
+// 品名的日文讀音。トライアル等收據常用半形片假名（ｷﾞｭｳﾆｭｳ、ﾀﾏﾈｷﾞ），
+// 這些一定會比對，就算舊資料存過自己的叫法清單也一樣。
+export const READINGS = {
+  雞肉: ['とりにく', 'わかどり'],
+  豬肉: ['ぶたにく', 'ぶた'],
+  牛肉: ['ぎゅうにく', 'ぎゅう'],
+  魚: ['さかな'],
+  雞蛋: ['たまご'],
+  牛奶: ['ぎゅうにゅう'],
+  豆腐: ['とうふ'],
+  高麗菜: ['きゃべつ'],
+  紅蘿蔔: ['にんじん'],
+  洋蔥: ['たまねぎ'],
+  馬鈴薯: ['じゃがいも'],
+};
+
 const P = (name, category, unit, location, days) => ({
   name, category, unit, qty: 1, location, days, store: 'any', keywords: DEFAULT_KEYWORDS[name] || [],
 });

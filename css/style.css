@@ -354,7 +354,15 @@ textarea:focus { outline: 2px solid var(--tint); }
 .small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-stepper { display: flex; align-items: center; gap: 4px; flex: none; }
 .mini-stepper button { width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--fill); color: var(--tint); font-size: 20px; padding: 0; }
-.mini-stepper span[data-rqv] { min-width: 20px; text-align: center; font-weight: 600; }
+.mini-stepper span[data-rqv], .mini-stepper span[data-uqv] { min-width: 20px; text-align: center; font-weight: 600; }
+
+/* 收據：認不出來的商品 */
+.sub-head { font-size: 15px; font-weight: 600; margin: 22px 6px 0; }
+.row.unk { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.row.unk .mini-stepper { margin-top: 2px; }
+.row.unk .unk-sel, .row.unk .unk-name { margin-top: 8px; min-height: 40px; font-size: 15px; padding: 0 12px; border-radius: 12px; background: var(--fill); }
+.row.unk.done { opacity: 0.6; }
+.row.unk.done b { text-decoration: none; }
 
 /* 食材的 Q 版圖（js/art.js） */
 .art { display: block; flex: none; }
