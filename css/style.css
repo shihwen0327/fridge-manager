@@ -318,7 +318,7 @@ main {
 
 .field { margin: 14px 0; }
 .field-label { font-size: 13px; color: var(--muted); margin: 0 6px 6px; }
-input[type="text"], input[type="number"], input[type="date"], select {
+input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="date"], select {
   width: 100%; min-height: 52px; font-size: 17px; padding: 0 18px; border-radius: 18px; border: none; background: var(--card);
   -webkit-appearance: none; appearance: none;
 }

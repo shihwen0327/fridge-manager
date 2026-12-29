@@ -7,6 +7,7 @@ import { loadState, saveState, askPersist, exportBackup, readBackupFile } from '
 import * as UI from './ui.js';
 import { pushSign } from './motion.js';
 import { foodArt } from './art.js';
+import { loadAiConfig, saveAiConfig, aiReady, validGasUrl, aiPing, aiErrorMessage, readReceiptAI } from './ai.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const today = () => todayJST();
@@ -704,7 +705,7 @@ function openReceipt(text) {
         <li>回到這裡，按上面的「📋 貼上」</li>
       </ol>
     </details>
-    <p class="note">拍照時收據攤平、光線亮一點、整張拍進去，認得比較準。長收據可以分兩次拍，文字會接在後面。認得トライアル、業務スーパー的收據；認不出來的商品會另外列出來，選它是哪個常買品項，下次就認得。</p>`;
+    <p class="note">${aiReady(loadAiConfig()) ? '🤖 已開啟 AI 認字：照片會傳給 Google Gemini 認字，失敗時改用手機認字。' : '目前用手機認字。要更準可以到 ⚙️ 設定開啟 AI 認字。'}拍照時收據攤平、光線亮一點、整張拍進去，認得比較準。長收據可以分兩次拍，文字會接在後面。認得トライアル、業務スーパー的收據；認不出來的商品會另外列出來，選它是哪個常買品項，下次就認得。</p>`;
   const draft = { receipt: text };
   const sheet = () => $('#sheet');
   const setText = (t) => {
@@ -726,13 +727,28 @@ function openReceipt(text) {
       $('[data-ocr-bar]', box).style.transform = `scaleX(${ratio})`;
     };
     btn.disabled = true;
-    show('準備認字程式…（第一次要下載約 5MB）', 0.05);
     try {
-      const { readReceiptPhoto } = await import('./ocr.js');
-      const t = await readReceiptPhoto(file, ({ step, ratio }) => {
-        if (step === 'read') show(`認字中… ${Math.round(ratio * 100)}%`, 0.2 + 0.8 * ratio);
-        else show('準備認字程式…（第一次要下載約 5MB）', 0.05 + 0.15 * ratio);
-      });
+      let t = null;
+      let note = '';
+      // 1. 有設定 AI 認字就先用 AI（Gemini），失敗再改用手機認字
+      const cfg = loadAiConfig();
+      if (aiReady(cfg)) {
+        show('🤖 AI 認字中…（大約 5–15 秒）', 0.4);
+        try {
+          t = await readReceiptAI(file, cfg);
+        } catch (err) {
+          note = `${aiErrorMessage(err.code)}，改用手機認字。`;
+          show(note, 0.05);
+        }
+      }
+      // 2. 手機上認字（Tesseract.js）
+      if (t === null) {
+        const { readReceiptPhoto } = await import('./ocr.js');
+        t = await readReceiptPhoto(file, ({ step, ratio }) => {
+          if (step === 'read') show(`${note}認字中… ${Math.round(ratio * 100)}%`, 0.2 + 0.8 * ratio);
+          else show(`${note}準備認字程式…（第一次要下載約 5MB）`, 0.05 + 0.15 * ratio);
+        });
+      }
       if (!ta.isConnected) return; // 面板已經關了
       if (!t.trim()) {
         show('沒有認出文字，請再拍一次（攤平、亮一點）', 0);
@@ -883,12 +899,23 @@ function openReceiptResults(text, { store, found, unknown }) {
 
 function openSettings() {
   const last = state.lastBackup ? `${shortDate(state.lastBackup)}（${daysBetween(state.lastBackup, today())} 天前）` : '還沒有備份過';
+  const ai = loadAiConfig();
   const body = `
     <p>上次備份：<b>${last}</b></p>
     <button type="button" class="btn btn-wide btn-primary" data-export>📤 匯出備份</button>
     <p class="note">iPhone 會跳出分享選單：選「雲端硬碟」（要先裝 Google 雲端硬碟 App），或選「儲存到檔案」。存在雲端，換手機也不怕遺失。</p>
     <button type="button" class="btn btn-wide" data-import>📥 匯入備份</button>
     <p class="note">匯入會用備份檔<b>取代</b>現在所有資料，匯入前會再問一次。</p>
+    <hr>
+    <h3 class="sub-head">🤖 AI 認收據（選用）</h3>
+    <p class="note">填好之後，「📷 拍收據」會先把照片傳給 Google Gemini 免費方案認字（Google 可能用來改進產品），失敗時改用手機認字。網址和密語只存在這支手機。</p>
+    ${field('GAS 網址', `<input type="url" name="aiUrl" value="${esc(ai.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false">`)}
+    ${field('通關密語', `<input type="password" name="aiPass" value="${esc(ai.pass)}" autocomplete="off">`)}
+    <div class="btn-row">
+      <button type="button" class="btn" data-ai-clear>清除</button>
+      <button type="button" class="btn btn-primary" data-ai-save>儲存並測試</button>
+    </div>
+    <p class="note" data-ai-status>${aiReady(ai) ? '✅ 已設定' : '還沒設定（目前用手機認字）'}</p>
     <hr>
     <p>離線功能：<b id="offline-status">檢查中…</b></p>
     <p class="note">資料只存在這支手機裡。請固定從主畫面的圖示打開；主畫面 App 和 Safari 的資料是分開的。</p>`;
@@ -904,6 +931,26 @@ function openSettings() {
       }
     }
     if (e.target.closest('[data-import]')) $('#import-file').click();
+    const st = (msg) => { const el = $('[data-ai-status]', $('#sheet')); if (el) el.textContent = msg; };
+    if (e.target.closest('[data-ai-clear]')) {
+      saveAiConfig({ url: '', pass: '' });
+      $('input[name="aiUrl"]', $('#sheet')).value = '';
+      $('input[name="aiPass"]', $('#sheet')).value = '';
+      st('已清除（目前用手機認字）');
+    }
+    if (e.target.closest('[data-ai-save]')) {
+      const cfg = { url: $('input[name="aiUrl"]', $('#sheet')).value.trim(), pass: $('input[name="aiPass"]', $('#sheet')).value };
+      if (!validGasUrl(cfg.url)) return st('❌ 網址不對：要是 https://script.google.com/macros/s/…/exec');
+      if (!cfg.pass) return st('❌ 請填通關密語');
+      saveAiConfig(cfg);
+      st('已儲存，測試連線中…');
+      try {
+        await aiPing(cfg);
+        st('✅ 連線成功，拍收據會用 AI 認字');
+      } catch (err) {
+        st(`⚠️ 已儲存，但測試失敗：${aiErrorMessage(err.code)}`);
+      }
+    }
   });
   offlineStatus().then((t) => { const el = $('#offline-status'); if (el) el.textContent = t; })
     .catch((err) => { const el = $('#offline-status'); if (el) el.textContent = `❌ ${err.message}`; });
