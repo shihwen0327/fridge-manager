@@ -1,7 +1,10 @@
 // 離線功能：先用手機裡存好的檔案馬上打開，同時在背景抓新版，下次打開就是新版。
 // 修改這裡的檔案清單或程式時，記得把 CACHE 的版本號加 1。
 
-const CACHE = 'fridge-manager-v13';
+const CACHE = 'fridge-manager-v14';
+// 認字程式（拍收據用）另外存：第一次用才下載，App 更新也不刪（檔案路徑有版本號，內容不會變）
+const OCR_CACHE = 'fridge-ocr-v1';
+const OCR_PATH = '/vendor/';
 const FILES = [
   './',
   './index.html',
@@ -14,6 +17,8 @@ const FILES = [
   './js/motion.js',
   './js/ui.js',
   './js/art.js',
+  './js/ocr.js',
+  './js/ocr-prep.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -35,7 +40,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== OCR_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -43,6 +48,18 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+
+  // 認字程式：存過就直接用，不在背景重抓（檔案很大）
+  if (new URL(req.url).pathname.includes(OCR_PATH)) {
+    e.respondWith(
+      caches.open(OCR_CACHE).then((c) => c.match(req, MATCH).then((hit) => hit || fetch(req).then((res) => {
+        if (!res.ok || res.redirected) return res;
+        // 先存好再回傳（不在事件結束後才呼叫 waitUntil，iPhone Safari 會出錯）
+        return c.put(req, res.clone()).then(() => res, () => res);
+      }))),
+    );
+    return;
+  }
 
   // 打開 App（不管網址有沒有 /、有沒有 ?參數）一律用存好的 index.html
   const isPage = req.mode === 'navigate';

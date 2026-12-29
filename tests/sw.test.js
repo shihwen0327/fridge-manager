@@ -93,7 +93,9 @@ function makeEnv() {
 
   return {
     setOnline: (v) => { online = v; },
-    async install() {
+    async install({ bump = false } = {}) {
+      // 模擬舊版：把現在的 App 快取改名成舊版本，新版 activate 時會被刪掉
+      if (bump) for (const k of [...stores.keys()]) if (k.startsWith('fridge-manager-v')) { stores.set('fridge-manager-v0', stores.get(k)); stores.delete(k); }
       const a = dispatch('install');
       await Promise.all(a.waits);
       const b = dispatch('activate');
@@ -134,4 +136,26 @@ test('有網路時：照樣能開，而且背景更新不會出錯', async () =>
   await env.install();
   assert.equal(await env.open(BASE), 'file:index.html');
   assert.equal(await env.open(BASE + 'js/app.js', 'cors'), 'file:js/app.js');
+});
+
+test('認字程式：第一次用時下載並存起來，之後沒網路也能用；App 更新也不會刪掉', async () => {
+  const env = makeEnv();
+  await env.install();
+  const f = BASE + 'vendor/tesseract-7.0.0/jpn.traineddata.gz';
+  assert.equal(await env.open(f, 'cors'), 'file:vendor/tesseract-7.0.0/jpn.traineddata.gz');
+  env.setOnline(false);
+  assert.equal(await env.open(f, 'cors'), 'file:vendor/tesseract-7.0.0/jpn.traineddata.gz');
+  // 模擬 App 更新：再裝一次（activate 會清掉舊的 App 快取）
+  env.setOnline(true);
+  await env.install({ bump: true });
+  env.setOnline(false);
+  assert.equal(await env.open(f, 'cors'), 'file:vendor/tesseract-7.0.0/jpn.traineddata.gz');
+});
+
+test('認字程式不在安裝時下載（平常打開 App 不會變慢）', async () => {
+  const env = makeEnv();
+  await env.install();
+  env.setOnline(false);
+  const got = await env.open(BASE + 'vendor/tesseract-7.0.0/worker.min.js', 'cors').catch(() => null);
+  assert.notEqual(got, 'file:vendor/tesseract-7.0.0/worker.min.js');
 });

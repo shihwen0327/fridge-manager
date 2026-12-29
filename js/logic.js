@@ -202,6 +202,8 @@ const QTY_LINE = [
   /^[(\s]*(\d{1,2})\s*(?:こ|個|点|本|袋|p|ぱっく)?\s*[x×*]\s*(?:単価?|@)?\s*[¥\\]?\s*[\d,]+/,
   /^[(\s]*(?:単価?|@)\s*[¥\\]?\s*[\d,]+\s*円?\s*[x×*]\s*(\d{1,2})(?!\d)/,
   /^[(\s]*[¥\\]?[\d,]+\s*円\s*[x×*]\s*(\d{1,2})(?!\d)/,
+  // 只有「價格 X 件數」：拍照認字常把 @ 認成數字（@198 X 2 → 6198 X 2）
+  /^[(\s]*[@¥\\]?\s*[\d,]{2,}\s*[x×*]\s*(\d{1,2})\s*(?:こ|個|点)?[)\s]*$/,
 ];
 
 const okQty = (n) => (n >= 1 && n <= 20 ? n : 1);
@@ -233,6 +235,22 @@ function cleanName(line) {
     .replace(/\s*[※*軽]+\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// 日文字（漢字、平假名、片假名、半形片假名、長音、濁點）
+const JP = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u30fc\\u3005\\uff66-\\uff9f]';
+const JP_GAP = new RegExp(`(${JP}) (?=${JP})`, 'gu');
+
+/** 整理手機認字（Tesseract）的結果：日文字之間多出來的單一空格拿掉、連續空格變一個、空行拿掉。 */
+export function cleanOcrText(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t\u3000]+/g, (m) => (m.length > 1 ? '  ' : ' '))
+      .replace(JP_GAP, '$1')
+      .replace(/ {2,}/g, ' ')
+      .trim())
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** 收據寫法的核心（拿來記成「收據上的叫法」）：去掉容量、件數、包裝這些。 */
