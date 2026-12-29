@@ -472,7 +472,7 @@ function renderAdd() {
   const grid = state.presets.map((p) => `<button type="button" class="big" data-action="quick-add" data-id="${p.id}">
       ${foodArt(p.name, p.category, 'art art-big')}<span class="big-name">${esc(p.name)}</span><span class="big-sub">${locLabel(p.location)}・${p.days}天</span></button>`).join('');
   return `${head}<div class="grid">${grid}</div>
-    <button type="button" class="btn btn-wide btn-primary" data-action="receipt">🧾 貼上收據（レシート）文字</button>
+    <button type="button" class="btn btn-wide btn-primary" data-action="receipt">🧾 掃描收據（レシート）</button>
     <button type="button" class="btn btn-wide" data-action="manual-add">✍️ 手動輸入其他東西</button>`;
 }
 
@@ -680,27 +680,85 @@ function openShopEditor() {
 
 /* ---------- 收據 ---------- */
 
+let ocrBusy = false;
+
 function openReceipt(text) {
   const body = `
-    <ol class="steps">
-      <li>打開 iPhone「相機」，對準收據</li>
-      <li>點右下角的「原況文字」圖示（方框裡有橫線）</li>
-      <li>按「全部拷貝」</li>
-      <li>回到這裡，按下面的「📋 貼上」</li>
-    </ol>
-    <textarea name="receipt" rows="6" placeholder="收據文字會出現在這裡（也可以長按貼上）">${esc(text)}</textarea>
+    <button type="button" class="btn btn-wide btn-primary" data-photo>📷 拍收據</button>
+    <input type="file" accept="image/*" data-photo-input hidden>
+    <div class="ocr-status" data-ocr hidden>
+      <div class="ocr-bar"><i data-ocr-bar></i></div>
+      <span data-ocr-text></span>
+    </div>
+    <textarea name="receipt" rows="6" placeholder="拍好的收據文字會出現在這裡，有錯字可以直接改（也可以長按貼上）">${esc(text)}</textarea>
     <div class="btn-row">
       <button type="button" class="btn" data-paste>📋 貼上</button>
       <button type="button" class="btn btn-primary" data-match>找出品項</button>
     </div>
-    <p class="note">認得トライアル、業務スーパー的收據。認不出來的商品會另外列出來，選它是哪個常買品項，下次就認得。</p>`;
+    <details class="paste-help">
+      <summary>用 iPhone「原況文字」貼上（比較準）</summary>
+      <ol class="steps">
+        <li>打開 iPhone「相機」，對準收據</li>
+        <li>點右下角的「原況文字」圖示（方框裡有橫線）</li>
+        <li>按「全部拷貝」</li>
+        <li>回到這裡，按上面的「📋 貼上」</li>
+      </ol>
+    </details>
+    <p class="note">拍照時收據攤平、光線亮一點、整張拍進去，認得比較準。長收據可以分兩次拍，文字會接在後面。認得トライアル、業務スーパー的收據；認不出來的商品會另外列出來，選它是哪個常買品項，下次就認得。</p>`;
   const draft = { receipt: text };
-  openSheet('貼上收據', body, async (e) => {
+  const sheet = () => $('#sheet');
+  const setText = (t) => {
+    draft.receipt = t;
+    const ta = $('textarea[name="receipt"]', sheet());
+    if (ta) ta.value = t;
+  };
+
+  async function readPhoto(file) {
+    if (!file || ocrBusy) return;
+    ocrBusy = true;
+    const box = $('[data-ocr]', sheet());
+    const btn = $('[data-photo]', sheet());
+    const ta = $('textarea[name="receipt"]', sheet());
+    const show = (msg, ratio) => {
+      if (!box.isConnected) return;
+      box.hidden = false;
+      $('[data-ocr-text]', box).textContent = msg;
+      $('[data-ocr-bar]', box).style.transform = `scaleX(${ratio})`;
+    };
+    btn.disabled = true;
+    show('準備認字程式…（第一次要下載約 5MB）', 0.05);
+    try {
+      const { readReceiptPhoto } = await import('./ocr.js');
+      const t = await readReceiptPhoto(file, ({ step, ratio }) => {
+        if (step === 'read') show(`認字中… ${Math.round(ratio * 100)}%`, 0.2 + 0.8 * ratio);
+        else show('準備認字程式…（第一次要下載約 5MB）', 0.05 + 0.15 * ratio);
+      });
+      if (!ta.isConnected) return; // 面板已經關了
+      if (!t.trim()) {
+        show('沒有認出文字，請再拍一次（攤平、亮一點）', 0);
+        return;
+      }
+      const old = ta.value.trim();
+      const append = old && confirm('框框裡已經有文字。\n要把這張接在後面嗎？（長收據分兩張拍時選「確定」）\n選「取消」會換成這張的文字。');
+      setText(append ? `${old}\n${t}` : t);
+      show('認好了。請看一下文字，有錯可以直接改，再按「找出品項」。', 1);
+    } catch (err) {
+      const offline = !navigator.onLine || /download|fetch|network|load/i.test(String(err && err.message));
+      show(offline ? '第一次使用要連上網路下載認字程式（約 5MB）' : '認字失敗，請再拍一次，或用「📋 貼上」', 0);
+    } finally {
+      ocrBusy = false;
+      if (btn.isConnected) btn.disabled = false;
+    }
+  }
+
+  openSheet('收據（レシート）', body, async (e) => {
+    if (e.target.closest('[data-photo]')) {
+      $('[data-photo-input]', sheet()).click();
+      return;
+    }
     if (e.target.closest('[data-paste]')) {
       try {
-        const t = await navigator.clipboard.readText();
-        draft.receipt = t;
-        $('textarea[name="receipt"]', $('#sheet')).value = t;
+        setText(await navigator.clipboard.readText());
       } catch {
         alert('沒辦法自動貼上，請長按上面的框框，選「貼上」。');
       }
@@ -708,9 +766,19 @@ function openReceipt(text) {
     }
     if (!e.target.closest('[data-match]')) return;
     const r = L.parseReceipt(draft.receipt, state.presets);
-    if (!r.found.length && !r.unknown.length) return alert('沒有找到商品。\n可以確認文字有沒有貼上，或用「手動輸入」。');
+    if (!r.found.length && !r.unknown.length) return alert('沒有找到商品。\n可以確認文字有沒有出現在框框裡，或用「手動輸入」。');
     openReceiptResults(draft.receipt, r);
-  }, (e) => handleFormInput(e, draft));
+  }, (e) => {
+    const input = e.target.closest('[data-photo-input]');
+    if (input) {
+      if (e.type !== 'change') return;
+      const file = input.files && input.files[0];
+      input.value = ''; // 同一張照片可以再選一次
+      readPhoto(file);
+      return;
+    }
+    handleFormInput(e, draft);
+  });
 }
 
 function openReceiptResults(text, { store, found, unknown }) {
