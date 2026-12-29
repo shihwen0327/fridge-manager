@@ -123,3 +123,44 @@ test('收據：不在常買品項的東西也可以一起入庫（冷藏 5 天�
   const y = out.items[1];
   assert.deepEqual([y.name, y.qty, y.location, y.expiry], ['ヨーグルト', 3, 'fridge', '2027-01-02']);
 });
+
+// 業務スーパー實際收據（AI 書き起こし）：每個商品前一行是 JAN 條碼，品名前面有部門代碼（000300＊）；
+// AI 有時把品名拆成兩行、把店家資訊放在後面。店名、電話、登録番号、卡號等都已換掉或拿掉。
+const GYOMU_AI = [
+  '4571228942497JAN', '', '000226', 'レジ袋4円', '¥4',
+  '4560122840138JAN', '', '000051*小松菜', '¥159',
+  '4902705099838JAN', '', '000300＊アンパンマンの朝の¥158', '',
+  '4942355267768JAN', '', '000405＊ハッシュドポテト', '¥278',
+  '4901516022608JAN', '', '000300＊九州乳業', 'くじゅう ¥178', '',
+  '4902705126558JAN', '', '000300 ＊明治乳業', 'おいしい¥270', '',
+  'プロの品質とプロの価格', '業務スーパー', '○○店', '000-000-0000', '登録番号：T0000000000000',
+  '株式会社○○スーパーマート', '毎度ありがとうございます', '営業時間は9:00～21:002026年12月13日（日）17:58', 'です', 'レジ0011',
+  '貴No00001111会計機11', 'スNo000000220M', 'スキャンレジ0002 スキャンNo8268',
+  '小計', '¥1,047', '税率8％課税対象額', '¥1,126', '合計', 'クレジット', '¥1,130', '*0', 'お釣り', '（消費税等', '¥83）',
+].join('\n');
+
+test('收據：業務スーパー實際格式——條碼行、部門代碼、店家資訊不會變成商品', () => {
+  const s = L.initialState(id);
+  const r = L.parseReceipt(GYOMU_AI, s.presets);
+  assert.equal(r.store, 'gyomu');
+  assert.deepEqual(qtys(r.found), { 葉菜: 1 });
+  assert.equal(r.found[0].lines[0], '000051*小松菜');
+  assert.deepEqual(r.unknown.map((u) => u.name), [
+    'アンパンマンの朝の', 'ハッシュドポテト', '九州乳業 くじゅう', '明治乳業 おいしい',
+  ]);
+});
+
+test('收據：品名被拆成兩行時接回去，學到的寫法下次就認得', () => {
+  let s = L.initialState(id);
+  const milk = s.presets.find((p) => p.name === '牛奶');
+  const first = L.parseReceipt(GYOMU_AI, s.presets).unknown.find((u) => u.name.startsWith('明治'));
+  s = L.learnKeyword(s, milk.id, first.name);
+  const again = L.parseReceipt(GYOMU_AI, s.presets);
+  assert.deepEqual(qtys(again.found), { 葉菜: 1, 牛奶: 1 });
+});
+
+test('收據：業務スーパー只買一樣東西時（只有一行部門代碼），也照同樣格式處理', () => {
+  const s = L.initialState(id);
+  const r = L.parseReceipt(['業務スーパー', '○○店', '4902705126558JAN', '000300 ＊明治乳業', 'おいしい¥270', '合計 ¥270'].join('\n'), s.presets);
+  assert.deepEqual(r.unknown.map((u) => u.name), ['明治乳業 おいしい']);
+});
