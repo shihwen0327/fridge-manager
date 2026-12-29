@@ -4,13 +4,15 @@
 //   APP_PASS：自己訂的通關密語（App 設定裡要填一樣的），防止別人用掉你的額度
 // 選填：GEMINI_MODEL（指定模型；沒填就自動挑免費、能看圖的 Flash-Lite / Flash）
 
+var VERSION = '2'; // 改程式時加 1，部署後用狀態查詢確認是新版
 var DAILY_LIMIT = 60; // 一天最多認幾張（保護免費額度）
 var API = 'https://generativelanguage.googleapis.com/v1beta/';
 
 var PROMPT = [
   'これは日本のスーパーのレシートの写真です。',
-  '印字されている文字を、上から順に1行ずつ、そのまま書き起こしてください。',
-  '品名・数量の行（例：2コX単158、@198 X 2）・金額は、印字どおりに残してください。',
+  '印字されている文字を、レシートの一番上から一番下まで、印字の順番どおりに1行ずつ書き起こしてください。',
+  '1つの商品の品名と金額は、途中で折り返して見えても、必ず1行にまとめてください（例：000300＊明治乳業 おいしい ¥270）。',
+  '品名の前の部門コード（000300＊ など）、JANコードの行、数量の行（例：2コX単158、@198 X 2）、金額は、印字どおりに残してください。',
   '半角カタカナは半角のまま、読めない文字は省いてください。',
   '説明・見出し・記号の装飾・コードブロックは付けず、書き起こしたテキストだけを出力してください。',
 ].join('\n');
@@ -19,7 +21,7 @@ var PROMPT = [
 
 function doGet(e) {
   var p = props_();
-  return json_({ ok: true, keySet: !!p.GEMINI_API_KEY, passSet: !!p.APP_PASS, model: p.MODEL_OK || null });
+  return json_({ ok: true, version: VERSION, keySet: !!p.GEMINI_API_KEY, passSet: !!p.APP_PASS, model: p.MODEL_OK || null });
 }
 
 function doPost(e) {

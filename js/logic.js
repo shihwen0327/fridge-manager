@@ -189,7 +189,7 @@ const NOT_ITEM = new RegExp([
   '合計', '小計', '釣', 'おつり', '預り', '預か', '税', '%', 'ぽいんと', 'くれじっと', 'かーど', '領収', '現金',
   '割引', '値引', '引き', 'くーぽん', '電話', 'tel', 'fax', '登録番号', '対象', '点数', '買上', 'ありがと', '来店',
   'れじ', '責', '担当', 'no\\.', '〒', '支払', 'でんしまねー', 'paypay', 'ぺいぺい', 'ばーこーど', '返品', '会員',
-  '丁目', '番地', '[都道府県].{0,6}[市区町村]',
+  '丁目', '番地', '[都道府県].{0,6}[市区町村]', '株式会社', '有限会社', '営業時間', 'no\\.?\\s*\\d', '^です$',
   '\\d{4}\\s*[年/.\\-]\\s*\\d{1,2}', '\\d{1,2}月\\d{1,2}日', '\\d{1,2}:\\d{2}',
   '(?:とらいある|業務すーぱー|trial).*店', '^(?:とらいある|すーぱーせんたーとらいある|業務すーぱー|trial)$',
 ].join('|'));
@@ -205,6 +205,13 @@ const QTY_LINE = [
   // 只有「價格 X 件數」：拍照認字常把 @ 認成數字（@198 X 2 → 6198 X 2）
   /^[(\s]*[@¥\\]?\s*[\d,]{2,}\s*[x×*]\s*(\d{1,2})\s*(?:こ|個|点)?[)\s]*$/,
 ];
+
+// 商品條碼（JAN）一整行：4571228942497JAN
+const BARCODE = /^\d{8,14}\s*(?:jan)?$/;
+// 前面有部門代碼的商品行（業務スーパー）：000300＊明治乳業
+const CODE_ITEM = /^\d{3,6}\s*[*＊]/;
+// 行尾有價格：¥158、158※
+const ENDS_PRICE = /(?:[¥\\]\s*[\d,]+|\d{2,})\s*[)※*軽外内]*$/;
 
 const okQty = (n) => (n >= 1 && n <= 20 ? n : 1);
 
@@ -230,6 +237,7 @@ const LETTERS = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}a-z]/giu;
 function cleanName(line) {
   return line.normalize('NFKC')
     .replace(/^[\s*＊※◎●○・#]+/, '')
+    .replace(/^\d{3,6}\s*[*＊]\s*/, '')
     .replace(/^\d{6,}\s+/, '')
     .replace(/\s*[¥\\]?\s*[-−]?[\d,]+\s*円?\s*[※*軽外内]*\s*$/, '')
     .replace(/\s*[※*軽]+\s*$/, '')
@@ -274,7 +282,7 @@ export function detectStore(text) {
 /** 常買品項在收據上的叫法（含品名本身和日文讀音）。 */
 export function presetKeywords(p) {
   const list = Array.isArray(p.keywords) ? p.keywords : (DEFAULT_KEYWORDS[p.name] || []);
-  return [...new Set([p.name, ...list, ...(READINGS[p.name] || [])].map(normalizeText).filter(Boolean))];
+  return [...new Set([p.name, ...list, ...(READINGS[p.name] || [])].map((w) => normalizeText(w).replace(/\s+/g, '')).filter(Boolean))];
 }
 
 /**
@@ -282,15 +290,39 @@ export function presetKeywords(p) {
  * 下一行如果是件數（2コX単158、@198 X 2），就改用那個件數。
  * 回傳 { store, found: [{ presetId, name, qty, lines }], unknown: [{ name, qty, line }] }，依收據上出現的順序。
  */
+/**
+ * 整理收據的行：拿掉商品條碼（JAN）行；有部門代碼的收據（業務スーパー），
+ * 品名被拆成兩行時（000300＊明治乳業／おいしい¥270）接回一行。
+ */
+function receiptLines(text) {
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const coded = lines.filter((l) => CODE_ITEM.test(normalizeText(l))).length >= 2;
+  const out = [];
+  let open = false; // 上一行商品還沒看到價格：下一行可能是品名的後半
+  for (const line of lines) {
+    const n = normalizeText(line);
+    if (BARCODE.test(n)) { open = false; continue; }
+    const cont = coded && open && !CODE_ITEM.test(n) && !PRICE_ONLY.test(n) && !qtyLine(n) && !NOT_ITEM.test(n)
+      && (n.match(LETTERS) || []).length > 0;
+    if (cont) {
+      out[out.length - 1] += ` ${line}`;
+      open = !ENDS_PRICE.test(n);
+      continue;
+    }
+    out.push(line);
+    open = coded && CODE_ITEM.test(n) && !ENDS_PRICE.test(n);
+  }
+  return { lines: out, coded };
+}
+
 export function parseReceipt(text, presets) {
   const keys = presets.map((p) => ({ p, words: presetKeywords(p) }));
   const found = new Map();
   const unknown = [];
   let last = null; // 上一個商品：件數行要算在它身上
-  for (const raw of String(text ?? '').split(/\r?\n/)) {
-    const line = raw.trim();
+  const { lines, coded } = receiptLines(text);
+  for (const line of lines) {
     const norm = normalizeText(line);
-    if (!norm) continue;
     const q = qtyLine(norm);
     if (q) {
       if (last) last.setQty(q);
@@ -300,9 +332,10 @@ export function parseReceipt(text, presets) {
     if (PRICE_ONLY.test(norm)) continue;
     if (NOT_ITEM.test(norm)) { last = null; continue; }
     let best = null;
+    const flat = norm.replace(/\s+/g, ''); // 比對時不管空格（AI／原況文字有時多空格、有時沒有）
     for (const { p, words } of keys) {
       for (const w of words) {
-        if (norm.includes(w) && (!best || w.length > best.len)) best = { p, len: w.length };
+        if (flat.includes(w) && (!best || w.length > best.len)) best = { p, len: w.length };
       }
     }
     const n = lineQty(norm);
@@ -316,6 +349,8 @@ export function parseReceipt(text, presets) {
       last = { setQty: (k) => { hit.qty += (k - cur) * per; cur = k; } };
       continue;
     }
+    // 有部門代碼的收據，商品一定有代碼：沒有代碼的行（店名、公司名）不列出來
+    if (coded && !CODE_ITEM.test(norm)) { last = null; continue; }
     const name = cleanName(line);
     if ((name.match(LETTERS) || []).length < 2) { last = null; continue; }
     const u = { name, qty: n, line };
