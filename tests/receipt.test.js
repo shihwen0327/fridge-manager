@@ -158,3 +158,9 @@ test('收據：品名被拆成兩行時接回去，學到的寫法下次就認�
   const again = L.parseReceipt(GYOMU_AI, s.presets);
   assert.deepEqual(qtys(again.found), { 葉菜: 1, 牛奶: 1 });
 });
+
+test('收據：業務スーパー只買一樣東西時（只有一行部門代碼），也照同樣格式處理', () => {
+  const s = L.initialState(id);
+  const r = L.parseReceipt(['業務スーパー', '○○店', '4902705126558JAN', '000300 ＊明治乳業', 'おいしい¥270', '合計 ¥270'].join('\n'), s.presets);
+  assert.deepEqual(r.unknown.map((u) => u.name), ['明治乳業 おいしい']);
+});

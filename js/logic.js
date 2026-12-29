@@ -296,7 +296,9 @@ export function presetKeywords(p) {
  */
 function receiptLines(text) {
   const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const coded = lines.filter((l) => CODE_ITEM.test(normalizeText(l))).length >= 2;
+  // 兩行以上有部門代碼，或有一行部門代碼又有條碼行（只買一樣時），就當成這種格式
+  const codes = lines.filter((l) => CODE_ITEM.test(normalizeText(l))).length;
+  const coded = codes >= 2 || (codes === 1 && lines.some((l) => BARCODE.test(normalizeText(l))));
   const out = [];
   let open = false; // 上一行商品還沒看到價格：下一行可能是品名的後半
   for (const line of lines) {
