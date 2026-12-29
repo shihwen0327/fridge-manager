@@ -680,7 +680,7 @@ function openReceipt(text) {
       <button type="button" class="btn" data-paste>📋 貼上</button>
       <button type="button" class="btn btn-primary" data-match>找出品項</button>
     </div>
-    <p class="note">只認得「常買品項」。認不出來的，可以到常買品項的「收據上的叫法」加上收據的寫法。</p>`;
+    <p class="note">認得トライアル、業務スーパー的收據。認不出來的商品會另外列出來，選它是哪個常買品項，下次就認得。</p>`;
   const draft = { receipt: text };
   openSheet('貼上收據', body, async (e) => {
     if (e.target.closest('[data-paste]')) {
@@ -694,29 +694,44 @@ function openReceipt(text) {
       return;
     }
     if (!e.target.closest('[data-match]')) return;
-    const found = L.matchReceipt(draft.receipt, state.presets);
-    if (!found.length) return alert('沒有找到常買品項。\n可以確認文字有沒有貼上，或用「手動輸入」。');
-    openReceiptResults(draft.receipt, found);
+    const r = L.parseReceipt(draft.receipt, state.presets);
+    if (!r.found.length && !r.unknown.length) return alert('沒有找到商品。\n可以確認文字有沒有貼上，或用「手動輸入」。');
+    openReceiptResults(draft.receipt, r);
   }, (e) => handleFormInput(e, draft));
 }
 
-function openReceiptResults(text, found) {
+function openReceiptResults(text, { store, found, unknown }) {
   const have = L.stockNames(state.inventory);
   const picks = new Map(found.map((f) => [f.presetId, f.qty]));
+  // 認不出來的：choice = ''（不要）、'new'（當成新東西）或常買品項 id
+  const unk = unknown.map((u) => ({ ...u, choice: '', qty: u.qty, newName: L.receiptWord(u.name) }));
   const unit = (id) => esc((state.presets.find((p) => p.id === id) || {}).unit || '');
+  const qtyBox = (key, id, n, unitHtml) => `<div class="mini-stepper">
+        <button type="button" data-${key}="${id}" data-delta="-1" aria-label="減少">−</button>
+        <span data-${key}v="${id}">${n}</span>${unitHtml}
+        <button type="button" data-${key}="${id}" data-delta="1" aria-label="增加">＋</button>
+      </div>`;
   const rows = found.map((f) => `<li class="row" data-row="${f.presetId}">
       <button type="button" class="check checked" data-pick="${f.presetId}" aria-label="選擇 ${esc(f.name)}">✓</button>
       <div class="row-text"><b>${esc(f.name)}</b>
         <span class="muted small">${esc(f.lines.join(' / '))}</span>
         ${have.has(f.name) ? '<span class="badge">🏠 冰箱還有</span>' : ''}</div>
-      <div class="mini-stepper">
-        <button type="button" data-rq="${f.presetId}" data-delta="-1" aria-label="減少">−</button>
-        <span data-rqv="${f.presetId}">${f.qty}</span><span class="muted small">${unit(f.presetId)}</span>
-        <button type="button" data-rq="${f.presetId}" data-delta="1" aria-label="增加">＋</button>
-      </div></li>`).join('');
-  const label = () => `加入冰箱（${picks.size} 項）`;
-  const body = `<p class="note">找到 ${found.length} 項。不要的點左邊圓圈取消，數量可以調整。</p>
-    <ul class="list">${rows}</ul>
+      ${qtyBox('rq', f.presetId, f.qty, `<span class="muted small">${unit(f.presetId)}</span>`)}</li>`).join('');
+  const options = `<option value="">不要（不是食物）</option><option value="new">＋ 當成新東西加入</option>
+    <optgroup label="是這個常買品項">${state.presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>`;
+  const unkRows = unk.map((u, i) => `<li class="row unk done" data-urow="${i}">
+      <div class="row-text"><b>${esc(u.name)}</b>
+        <select class="unk-sel" data-usel="${i}" aria-label="${esc(u.name)} 是什麼">${options}</select>
+        <input type="text" class="unk-name" data-uname="${i}" value="${esc(u.newName)}" aria-label="新東西的名字" autocomplete="off" hidden></div>
+      ${qtyBox('uq', i, u.qty, '')}</li>`).join('');
+  const chosen = () => unk.filter((u) => u.choice).length;
+  const label = () => `加入冰箱（${picks.size + chosen()} 項）`;
+  const storeName = store ? storeLabel(store) : '';
+  const body = `<p class="note">${storeName ? `${esc(storeName)}的收據。` : ''}找到 ${found.length} 項常買品項。不要的點左邊圓圈取消，數量可以調整。</p>
+    ${found.length ? `<ul class="list">${rows}</ul>` : ''}
+    ${unk.length ? `<h3 class="sub-head">認不出來的（${unk.length} 項）</h3>
+    <p class="note">選它是哪個常買品項，App 會記住這個寫法，下次就自動認得；不是食物的留「不要」。</p>
+    <ul class="list">${unkRows}</ul>` : ''}
     <button type="button" class="btn btn-wide btn-primary" data-add>${label()}</button>
     <button type="button" class="btn btn-wide" data-back>← 回上一步改文字</button>`;
   openSheet('收據裡的品項', body, (e) => {
@@ -741,12 +756,47 @@ function openReceiptResults(text, found) {
       if (picks.has(pid)) picks.set(pid, n);
       return;
     }
+    const uq = e.target.closest('[data-uq]');
+    if (uq) {
+      const u = unk[Number(uq.dataset.uq)];
+      u.qty = Math.max(1, u.qty + Number(uq.dataset.delta));
+      $(`[data-uqv="${uq.dataset.uq}"]`, sheet).textContent = u.qty;
+      return;
+    }
     if (e.target.closest('[data-back]')) return openReceipt(text);
     if (!e.target.closest('[data-add]')) return;
-    if (!picks.size) return alert('還沒有選任何品項');
-    const r = L.addFromReceipt(state, [...picks].map(([presetId, qty]) => ({ presetId, qty })), today());
+    const list = [...picks].map(([presetId, qty]) => ({ presetId, qty }));
+    let next = state;
+    let learned = 0;
+    for (const u of unk) {
+      if (!u.choice) continue;
+      if (u.choice === 'new') {
+        if (u.newName.trim()) list.push({ name: u.newName.trim(), qty: u.qty });
+        continue;
+      }
+      const same = list.find((x) => x.presetId === u.choice);
+      if (same) same.qty += u.qty; else list.push({ presetId: u.choice, qty: u.qty });
+      const after = L.learnKeyword(next, u.choice, u.name);
+      if (after !== next) learned++;
+      next = after;
+    }
+    if (!list.length) return alert('還沒有選任何品項');
+    const r = L.addFromReceipt(next, list, today());
     closeSheet();
-    commit(r.state, `✅ 已從收據加入 ${r.items.length} 項`);
+    commit(r.state, `✅ 已從收據加入 ${r.items.length} 項${learned ? `，記住 ${learned} 個新寫法` : ''}`);
+  }, (e) => {
+    const sel = e.target.closest('[data-usel]');
+    if (sel) {
+      const i = Number(sel.dataset.usel);
+      unk[i].choice = sel.value;
+      const sheet = $('#sheet');
+      $(`[data-urow="${i}"]`, sheet).classList.toggle('done', !sel.value);
+      $(`[data-uname="${i}"]`, sheet).hidden = sel.value !== 'new';
+      $('[data-add]', sheet).textContent = label();
+      return;
+    }
+    const nm = e.target.closest('[data-uname]');
+    if (nm) unk[Number(nm.dataset.uname)].newName = nm.value;
   });
 }
 
