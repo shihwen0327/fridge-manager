@@ -160,11 +160,30 @@ function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
-/** 設定好指令碼屬性後，在編輯器裡選這個函式按「執行」：會要求授權，並檢查金鑰能不能用。 */
+/** 產生一組好輸入的通關密語（英文小寫和數字，4 個一組），例如 k7mq-2xpf-9tab-w3ne。 */
+function newPass_() {
+  var chars = 'abcdefghijkmnpqrstuvwxyz23456789'; // 去掉容易看錯的 l、o、0、1
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid() + Date.now());
+  var out = '';
+  for (var i = 0; i < 16; i++) {
+    if (i && i % 4 === 0) out += '-';
+    out += chars.charAt((bytes[i] + 256) % chars.length);
+  }
+  return out;
+}
+
+/**
+ * 設定好 GEMINI_API_KEY 後，在編輯器裡選這個函式按「執行」：
+ * 第一次會要求授權；還沒有通關密語時自動產生一組（只顯示在執行紀錄）；最後檢查金鑰能不能用。
+ */
 function checkSetup() {
   var p = props_();
   if (!p.GEMINI_API_KEY) return Logger.log('❌ 還沒設定 GEMINI_API_KEY');
-  if (!p.APP_PASS) return Logger.log('❌ 還沒設定 APP_PASS');
+  if (!p.APP_PASS) {
+    p.APP_PASS = newPass_();
+    setProp_('APP_PASS', p.APP_PASS);
+  }
+  Logger.log('🔑 通關密語：' + p.APP_PASS + '（手機的 ⚙️ 設定要填這組；要換的話，到指令碼屬性刪掉 APP_PASS 再執行一次）');
   var names = candidateModels_(p);
   if (!names.length) return Logger.log('❌ 金鑰不能用，或找不到能看圖的 Gemini 模型');
   Logger.log('✅ 金鑰可以用。會依序嘗試的模型：' + names.join(', '));

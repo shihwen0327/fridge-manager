@@ -5,12 +5,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 const SRC = readFileSync(new URL('../gas/Code.js', import.meta.url), 'utf8');
 
 function load({ props = {}, routes = {} } = {}) {
   const store = new Map(Object.entries(props));
   const calls = [];
+  const logs = [];
   const ctx = {
     PropertiesService: {
       getScriptProperties: () => ({
@@ -22,7 +26,12 @@ function load({ props = {}, routes = {} } = {}) {
       }),
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    Utilities: { formatDate: (d) => d.toISOString().slice(0, 10) },
+    Utilities: {
+      formatDate: (d) => d.toISOString().slice(0, 10),
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      getUuid: () => Math.random().toString(36),
+      computeDigest: (alg, str) => [...require('node:crypto').createHash('sha256').update(str).digest()].map((b) => (b > 127 ? b - 256 : b)),
+    },
     UrlFetchApp: {
       fetch(url, opt = {}) {
         calls.push({ url, opt });
@@ -32,11 +41,11 @@ function load({ props = {}, routes = {} } = {}) {
       },
     },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
-    Logger: { log() {} },
+    Logger: { log(m) { logs.push(String(m)); } },
   };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
-  return { ctx, store, calls };
+  return { ctx, store, calls, logs };
 }
 
 const KEY = { GEMINI_API_KEY: 'k', APP_PASS: 'secret' };
@@ -116,4 +125,19 @@ test('GAS：狀態查詢不會洩漏金鑰和密語', () => {
   const out = ctx.doGet({}).text;
   assert.deepEqual(JSON.parse(out), { ok: true, keySet: true, passSet: true, model: 'gemini-3.5-flash-lite' });
   assert.ok(!out.includes('secret') && !out.includes('"k"'));
+});
+
+test('GAS：checkSetup 沒有通關密語時自動產生一組（好輸入、每次不同），已經有的不會換掉', () => {
+  const a = load({ props: { GEMINI_API_KEY: 'k' }, routes: { 'models?': MODELS } });
+  a.ctx.checkSetup();
+  const pass = a.store.get('APP_PASS');
+  assert.match(pass, /^[a-km-np-z2-9]{4}(-[a-km-np-z2-9]{4}){3}$/);
+  assert.ok(a.logs.some((l) => l.includes(pass)), '密語顯示在執行紀錄');
+  assert.ok(a.logs.some((l) => l.startsWith('✅')));
+  const b = load({ props: { GEMINI_API_KEY: 'k' }, routes: { 'models?': MODELS } });
+  b.ctx.checkSetup();
+  assert.notEqual(b.store.get('APP_PASS'), pass);
+  const c = load({ props: { ...KEY }, routes: { 'models?': MODELS } });
+  c.ctx.checkSetup();
+  assert.equal(c.store.get('APP_PASS'), 'secret');
 });
