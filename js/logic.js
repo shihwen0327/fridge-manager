@@ -3,7 +3,7 @@
 
 import { addDays, daysBetween, isValidDate } from './date.js';
 import {
-  DEFAULT_PRESETS, DEFAULT_KEYWORDS, FALLBACK, MEAT_CATEGORY, FREEZE_DAYS, THAW_DAYS, SOON_DAYS,
+  DEFAULT_PRESETS, DEFAULT_KEYWORDS, READINGS, FALLBACK, MEAT_CATEGORY, FREEZE_DAYS, THAW_DAYS, SOON_DAYS,
   LOCATIONS, STORES, CATEGORIES,
 } from './defaults.js';
 
@@ -183,53 +183,158 @@ export function normalizeText(s) {
     .replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 }
 
-// 合計、找零、稅金等不是商品的行
-const NOT_ITEM = /合計|小計|釣|預り|預か|税|ぽいんと|くれじっと|領収|現金|割引|値引|電話|tel|登録番号/;
+// 不是商品的行：合計、找零、稅金、付款方式、店名地址電話、日期收銀機編號、值引……
+// （比對的是 normalizeText 之後的字：片假名已經變成平假名、英文變小寫）
+const NOT_ITEM = new RegExp([
+  '合計', '小計', '釣', 'おつり', '預り', '預か', '税', '%', 'ぽいんと', 'くれじっと', 'かーど', '領収', '現金',
+  '割引', '値引', '引き', 'くーぽん', '電話', 'tel', 'fax', '登録番号', '対象', '点数', '買上', 'ありがと', '来店',
+  'れじ', '責', '担当', 'no\\.', '〒', '支払', 'でんしまねー', 'paypay', 'ぺいぺい', 'ばーこーど', '返品', '会員',
+  '丁目', '番地', '[都道府県].{0,6}[市区町村]',
+  '\\d{4}\\s*[年/.\\-]\\s*\\d{1,2}', '\\d{1,2}月\\d{1,2}日', '\\d{1,2}:\\d{2}',
+  '(?:とらいある|業務すーぱー|trial).*店', '^(?:とらいある|すーぱーせんたーとらいある|業務すーぱー|trial)$',
+].join('|'));
+
+// 只有價格的行（原況文字有時會把價格那一欄拆到別的行）
+const PRICE_ONLY = /^[(\s]*[-−]?\s*[¥\\]?\s*[-−]?[\d,]+\s*円?\s*[※*軽外内]*[)\s]*$/;
+
+// 印在品名下一行的件數：「2コX単158」「(2個 × 単価 158)」「@198 X 2」「198円×2点」
+const QTY_LINE = [
+  /^[(\s]*(\d{1,2})\s*(?:こ|個|点|本|袋|p|ぱっく)?\s*[x×*]\s*(?:単価?|@)?\s*[¥\\]?\s*[\d,]+/,
+  /^[(\s]*(?:単価?|@)\s*[¥\\]?\s*[\d,]+\s*円?\s*[x×*]\s*(\d{1,2})(?!\d)/,
+  /^[(\s]*[¥\\]?[\d,]+\s*円\s*[x×*]\s*(\d{1,2})(?!\d)/,
+];
+
+const okQty = (n) => (n >= 1 && n <= 20 ? n : 1);
 
 function lineQty(norm) {
-  // 只看「×2」「2点」這種明確的件數；「10個入」「3P」是一包裡的數量，不算
-  const m = norm.match(/[×x*]\s*(\d{1,2})(?!\d)/) || norm.match(/(\d{1,2})\s*点/);
-  const n = m ? Number(m[1]) : 1;
-  return n >= 1 && n <= 20 ? n : 1;
+  // 只看「×2」「2点」「2個X単98」這種明確的件數；「10個入」「3P」是一包裡的數量，不算
+  const m = norm.match(/(\d{1,2})\s*(?:こ|個)\s*[x×*]/)
+    || norm.match(/[×x*]\s*(\d{1,2})(?!\d)/)
+    || norm.match(/(\d{1,2})\s*点/);
+  return m ? okQty(Number(m[1])) : 1;
 }
 
-/** 常買品項在收據上的叫法（含品名本身）。 */
+function qtyLine(norm) {
+  for (const re of QTY_LINE) {
+    const m = norm.match(re);
+    if (m) return okQty(Number(m[1]));
+  }
+  return 0;
+}
+
+const LETTERS = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}a-z]/giu;
+
+/** 收據上的品名：轉成一般寫法，去掉行首記號、商品代碼、行尾價格和稅率記號。 */
+function cleanName(line) {
+  return line.normalize('NFKC')
+    .replace(/^[\s*＊※◎●○・#]+/, '')
+    .replace(/^\d{6,}\s+/, '')
+    .replace(/\s*[¥\\]?\s*[-−]?[\d,]+\s*円?\s*[※*軽外内]*\s*$/, '')
+    .replace(/\s*[※*軽]+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 收據寫法的核心（拿來記成「收據上的叫法」）：去掉容量、件數、包裝這些。 */
+export function receiptWord(name) {
+  const word = String(name ?? '').normalize('NFKC')
+    .split(' ')
+    .filter((w) => !/^[\d.,]+\s*(g|kg|ml|l|p|個|こ|コ|本|枚|袋|玉|入|パック|ケ|ｹ|cm|%)?(入)?$/i.test(w))
+    .join(' ')
+    .trim();
+  return word || String(name ?? '').trim();
+}
+
+/** 認得收據是哪一家。 */
+export function detectStore(text) {
+  const norm = normalizeText(text);
+  if (/とらいある|trial/.test(norm)) return 'trial';
+  if (/業務すーぱー/.test(norm)) return 'gyomu';
+  return null;
+}
+
+/** 常買品項在收據上的叫法（含品名本身和日文讀音）。 */
 export function presetKeywords(p) {
   const list = Array.isArray(p.keywords) ? p.keywords : (DEFAULT_KEYWORDS[p.name] || []);
-  return [p.name, ...list].map(normalizeText).filter(Boolean);
+  return [...new Set([p.name, ...list, ...(READINGS[p.name] || [])].map(normalizeText).filter(Boolean))];
 }
 
 /**
- * 從收據文字找出常買品項。每一行只對應一個品項（叫法最長、最具體的那個）。
- * 回傳 [{ presetId, name, qty, lines }]，依收據上出現的順序。
+ * 讀收據文字。每一行商品只對應一個常買品項（叫法最長、最具體的那個）；
+ * 下一行如果是件數（2コX単158、@198 X 2），就改用那個件數。
+ * 回傳 { store, found: [{ presetId, name, qty, lines }], unknown: [{ name, qty, line }] }，依收據上出現的順序。
  */
-export function matchReceipt(text, presets) {
+export function parseReceipt(text, presets) {
   const keys = presets.map((p) => ({ p, words: presetKeywords(p) }));
   const found = new Map();
+  const unknown = [];
+  let last = null; // 上一個商品：件數行要算在它身上
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     const norm = normalizeText(line);
-    if (!norm || NOT_ITEM.test(norm)) continue;
+    if (!norm) continue;
+    const q = qtyLine(norm);
+    if (q) {
+      if (last) last.setQty(q);
+      last = null;
+      continue;
+    }
+    if (PRICE_ONLY.test(norm)) continue;
+    if (NOT_ITEM.test(norm)) { last = null; continue; }
     let best = null;
     for (const { p, words } of keys) {
       for (const w of words) {
         if (norm.includes(w) && (!best || w.length > best.len)) best = { p, len: w.length };
       }
     }
-    if (!best) continue;
-    const hit = found.get(best.p.id) || { presetId: best.p.id, name: best.p.name, qty: 0, lines: [] };
-    hit.qty += lineQty(norm) * (Number(best.p.qty) || 1);
-    hit.lines.push(line);
-    found.set(best.p.id, hit);
+    const n = lineQty(norm);
+    if (best) {
+      const per = Number(best.p.qty) || 1;
+      const hit = found.get(best.p.id) || { presetId: best.p.id, name: best.p.name, qty: 0, lines: [] };
+      hit.qty += n * per;
+      hit.lines.push(line);
+      found.set(best.p.id, hit);
+      let cur = n;
+      last = { setQty: (k) => { hit.qty += (k - cur) * per; cur = k; } };
+      continue;
+    }
+    const name = cleanName(line);
+    if ((name.match(LETTERS) || []).length < 2) { last = null; continue; }
+    const u = { name, qty: n, line };
+    unknown.push(u);
+    last = { setQty: (k) => { u.qty = k; } };
   }
-  return [...found.values()];
+  return { store: detectStore(text), found: [...found.values()], unknown };
 }
 
-/** 把勾選的收據品項一次入庫；購物清單上同名還沒買的，一起標成已買。 */
+/** 只要對應到的常買品項（舊的用法）。 */
+export function matchReceipt(text, presets) {
+  return parseReceipt(text, presets).found;
+}
+
+/** 把收據上的寫法記到常買品項的「收據上的叫法」，下次就認得。 */
+export function learnKeyword(state, presetId, word) {
+  const w = receiptWord(word);
+  if ((w.match(LETTERS) || []).length < 2) return state;
+  const p = state.presets.find((x) => x.id === presetId);
+  if (!p) return state;
+  const list = Array.isArray(p.keywords) ? p.keywords : [...(DEFAULT_KEYWORDS[p.name] || [])];
+  if (list.some((k) => normalizeText(k) === normalizeText(w))) {
+    return Array.isArray(p.keywords) ? state : savePreset(state, { ...p, keywords: list });
+  }
+  return savePreset(state, { ...p, keywords: [...list, w] });
+}
+
+/**
+ * 把勾選的收據品項一次入庫；購物清單上同名還沒買的，一起標成已買。
+ * picks：{ presetId, qty } 是常買品項；{ name, qty } 是不在常買品項的東西（冷藏 5 天）。
+ */
 export function addFromReceipt(state, picks, today, makeId = newId) {
   const items = [];
-  for (const { presetId, qty } of picks) {
-    const p = state.presets.find((x) => x.id === presetId);
+  for (const { presetId, name, qty } of picks) {
+    const p = presetId
+      ? state.presets.find((x) => x.id === presetId)
+      : (name && String(name).trim() ? (findPreset(state.presets, String(name)) || { ...FALLBACK, name: String(name).trim() }) : null);
     if (p) items.push(itemFromPreset({ ...p, qty: Number(qty) > 0 ? Number(qty) : p.qty }, today, makeId));
   }
   const names = new Set(items.map((i) => i.name));
