@@ -369,6 +369,7 @@ textarea:focus { outline: 2px solid var(--tint); }
 .sub-head { font-size: 15px; font-weight: 600; margin: 22px 6px 0; }
 .row.unk { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
 .row.unk .mini-stepper { margin-top: 2px; }
+.row.unk .memo { display: block; margin-top: 4px; color: var(--tint); }
 .row.unk .unk-sel, .row.unk .unk-name { margin-top: 8px; min-height: 40px; font-size: 15px; padding: 0 12px; border-radius: 12px; background: var(--fill); }
 .row.unk.done { opacity: 0.6; }
 .row.unk.done b { text-decoration: none; }

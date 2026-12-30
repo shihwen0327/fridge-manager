@@ -808,7 +808,15 @@ function openReceiptResults(text, { store, found, unknown }) {
   const have = L.stockNames(state.inventory);
   const picks = new Map(found.map((f) => [f.presetId, f.qty]));
   // 認不出來的：choice = ''（不要）、'new'（當成新東西）或常買品項 id
-  const unk = unknown.map((u) => ({ ...u, choice: '', qty: u.qty, newName: L.receiptWord(u.name) }));
+  // 以前選過的（或很像以前選過的）自動帶入，只是先選好，按「加入冰箱」才算
+  const unk = unknown.map((u) => {
+    const r = L.recallReceipt(state, u.name);
+    const ok = r && (r.choice === '' || r.choice === 'new' || state.presets.some((p) => p.id === r.choice));
+    return { ...u, qty: u.qty, choice: ok ? r.choice : '', newName: (ok && r.name) || L.receiptWord(u.name), memo: ok ? r : null };
+  });
+  // 選了什麼下拉選單已經看得到，這裡只說是「上次選過」還是「很像」
+  const memoText = (u) => (u.memo ? `<span class="muted small memo">🧠 ${u.memo.similar ? '跟以前選過的很像' : '上次選過'}</span>` : '');
+  const remembered = unk.filter((u) => u.memo && u.memo.choice !== '').length;
   const unit = (id) => esc((state.presets.find((p) => p.id === id) || {}).unit || '');
   const qtyBox = (key, id, n, unitHtml) => `<div class="mini-stepper">
         <button type="button" data-${key}="${id}" data-delta="-1" aria-label="減少">−</button>
@@ -821,12 +829,13 @@ function openReceiptResults(text, { store, found, unknown }) {
         <span class="muted small">${esc(f.lines.join(' / '))}</span>
         ${have.has(f.name) ? '<span class="badge">🏠 冰箱還有</span>' : ''}</div>
       ${qtyBox('rq', f.presetId, f.qty, `<span class="muted small">${unit(f.presetId)}</span>`)}</li>`).join('');
-  const options = `<option value="">不要（不是食物）</option><option value="new">＋ 當成新東西加入</option>
-    <optgroup label="是這個常買品項">${state.presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>`;
-  const unkRows = unk.map((u, i) => `<li class="row unk done" data-urow="${i}">
-      <div class="row-text"><b>${esc(u.name)}</b>
-        <select class="unk-sel" data-usel="${i}" aria-label="${esc(u.name)} 是什麼">${options}</select>
-        <input type="text" class="unk-name" data-uname="${i}" value="${esc(u.newName)}" aria-label="新東西的名字" autocomplete="off" hidden></div>
+  const sel = (v, c) => (v === c ? ' selected' : '');
+  const options = (c) => `<option value=""${sel('', c)}>不要（不是食物）</option><option value="new"${sel('new', c)}>＋ 當成新東西加入</option>
+    <optgroup label="是這個常買品項">${state.presets.map((p) => `<option value="${esc(p.id)}"${sel(p.id, c)}>${esc(p.name)}</option>`).join('')}</optgroup>`;
+  const unkRows = unk.map((u, i) => `<li class="row unk${u.choice ? '' : ' done'}" data-urow="${i}">
+      <div class="row-text"><b>${esc(u.name)}</b>${memoText(u)}
+        <select class="unk-sel" data-usel="${i}" aria-label="${esc(u.name)} 是什麼">${options(u.choice)}</select>
+        <input type="text" class="unk-name" data-uname="${i}" value="${esc(u.newName)}" aria-label="新東西的名字" autocomplete="off"${u.choice === 'new' ? '' : ' hidden'}></div>
       ${qtyBox('uq', i, u.qty, '')}</li>`).join('');
   const chosen = () => unk.filter((u) => u.choice).length;
   const label = () => `加入冰箱（${picks.size + chosen()} 項）`;
@@ -834,7 +843,7 @@ function openReceiptResults(text, { store, found, unknown }) {
   const body = `<p class="note">${storeName ? `${esc(storeName)}的收據。` : ''}找到 ${found.length} 項常買品項。不要的點左邊圓圈取消，數量可以調整。</p>
     ${found.length ? `<ul class="list">${rows}</ul>` : ''}
     ${unk.length ? `<h3 class="sub-head">認不出來的（${unk.length} 項）</h3>
-    <p class="note">選它是哪個常買品項，App 會記住這個寫法，下次就自動認得；不是食物的留「不要」。</p>
+    <p class="note">選它是哪個常買品項，或「當成新東西」，App 會記住，下次同樣或很像的寫法就自動帶入（🧠）；不是食物的留「不要」。${remembered ? `這次自動帶入 ${remembered} 項，請看一下對不對。` : ''}</p>
     <ul class="list">${unkRows}</ul>` : ''}
     <button type="button" class="btn btn-wide btn-primary" data-add>${label()}</button>
     <button type="button" class="btn btn-wide" data-back>← 回上一步改文字</button>`;
@@ -873,9 +882,12 @@ function openReceiptResults(text, { store, found, unknown }) {
     let next = state;
     let learned = 0;
     for (const u of unk) {
+      const before = next;
+      next = L.rememberReceipt(next, u.name, u.choice, u.newName, !!(u.memo && u.memo.choice));
       if (!u.choice) continue;
       if (u.choice === 'new') {
         if (u.newName.trim()) list.push({ name: u.newName.trim(), qty: u.qty });
+        if (next !== before && !(u.memo && !u.memo.similar && u.memo.name === u.newName.trim())) learned++;
         continue;
       }
       const same = list.find((x) => x.presetId === u.choice);
@@ -884,7 +896,14 @@ function openReceiptResults(text, { store, found, unknown }) {
       if (after !== next) learned++;
       next = after;
     }
-    if (!list.length) return alert('還沒有選任何品項');
+    if (!list.length) {
+      // 什麼都沒加，但把建議改成「不要」了：還是要記住，下次才不會再建議
+      if (next.receiptMemory !== state.receiptMemory) {
+        closeSheet();
+        return commit(next, '🧠 記住了，下次不會再建議這些');
+      }
+      return alert('還沒有選任何品項');
+    }
     const r = L.addFromReceipt(next, list, today());
     closeSheet();
     commit(r.state, `✅ 已從收據加入 ${r.items.length} 項${learned ? `，記住 ${learned} 個新寫法` : ''}`);

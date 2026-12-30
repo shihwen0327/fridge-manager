@@ -193,3 +193,58 @@ test('收據：新食材的日文叫法認得到，而且不會搶走別的品�
   });
   assert.deepEqual(r.unknown.map((u) => u.name), ['アンパンマンの朝の']);
 });
+
+/* ---------- 收據記憶 ---------- */
+
+test('記憶：選過「當成新東西」，下次同樣的寫法自動帶入新名字', () => {
+  let s = L.initialState(id);
+  assert.equal(L.recallReceipt(s, 'コーンフレーク 400g'), null);
+  s = L.rememberReceipt(s, 'コーンフレーク 400g', 'new', '玉米片');
+  assert.deepEqual(L.recallReceipt(s, 'ｺｰﾝﾌﾚｰｸ 500g'), { choice: 'new', name: '玉米片', similar: false });
+});
+
+test('記憶：相似的名字也帶入（教過的叫法、新東西都算）', () => {
+  let s = L.initialState(id);
+  const milk = s.presets.find((p) => p.name === '牛奶');
+  s = L.learnKeyword(s, milk.id, '九州乳業 くじゅう');
+  s = L.rememberReceipt(s, 'アンパンマンの朝の', 'new', '麵包');
+  assert.deepEqual(L.recallReceipt(s, '九州乳業 くじゅう 低脂肪'), { choice: milk.id, name: undefined, similar: true });
+  assert.deepEqual(L.recallReceipt(s, 'アンパンマンの朝のパン'), { choice: 'new', name: '麵包', similar: true });
+});
+
+test('記憶：只是有一點像的不會亂帶，內建叫法也不拿來猜', () => {
+  let s = L.initialState(id);
+  const milk = s.presets.find((p) => p.name === '牛奶');
+  s = L.learnKeyword(s, milk.id, '九州乳業 くじゅう');
+  assert.equal(L.recallReceipt(s, '九州乳業 ヨーグルト'), null);
+  assert.equal(L.recallReceipt(s, 'ハムスター'), null); // 內建的「ハム」不做相似比對
+});
+
+test('記憶：建議被改成「不要」就記住，下次不再建議；改選常買品項就忘掉舊記憶', () => {
+  let s = L.initialState(id);
+  s = L.rememberReceipt(s, 'アンパンマンの朝の', 'new', '麵包');
+  assert.equal(L.rememberReceipt(s, 'レジ袋', '', '', false), s); // 本來就沒建議、留「不要」：不用記
+  s = L.rememberReceipt(s, 'アンパンマンの朝のパン', '', '', true);
+  assert.deepEqual(L.recallReceipt(s, 'アンパンマンの朝のパン'), { choice: '', name: undefined, similar: false });
+  const bread = s.presets.find((p) => p.name === '吐司');
+  s = L.rememberReceipt(s, 'アンパンマンの朝の', bread.id, '');
+  assert.equal(s.receiptMemory['あんぱんまんの朝の'], undefined);
+});
+
+test('記憶：最多記 300 筆，太舊的先忘', () => {
+  let s = L.initialState(id);
+  for (let i = 0; i < 305; i++) s = L.rememberReceipt(s, `しょうひん${String.fromCharCode(0x4e00 + i)}`, 'new', `東西${i}`);
+  const keys = Object.keys(s.receiptMemory);
+  assert.equal(keys.length, 300);
+  assert.equal(L.recallReceipt(s, `しょうひん${String.fromCharCode(0x4e00)}`)?.similar ?? true, true); // 最舊的已經忘了（頂多相似）
+});
+
+test('記憶：備份匯出再匯入還在；壞掉的記憶資料不會讓匯入失敗', () => {
+  let s = L.initialState(id);
+  s = L.rememberReceipt(s, 'コーンフレーク', 'new', '玉米片');
+  const r = L.parseBackup(JSON.parse(JSON.stringify(s)));
+  assert.equal(L.recallReceipt(r.state, 'コーンフレーク').name, '玉米片');
+  const bad = L.parseBackup({ ...JSON.parse(JSON.stringify(s)), receiptMemory: 'x' });
+  assert.ok(bad.ok);
+  assert.deepEqual(bad.state.receiptMemory, {});
+});
