@@ -248,3 +248,55 @@ test('記憶：備份匯出再匯入還在；壞掉的記憶資料不會讓匯�
   assert.ok(bad.ok);
   assert.deepEqual(bad.state.receiptMemory, {});
 });
+
+/* ---------- 同種類分開、每項可以改 ---------- */
+
+test('分開：同一個種類出現在不同行，各自一筆、各自的數量', () => {
+  const s = L.initialState(id);
+  const r = L.parseReceipt(['明治おいしい牛乳 ¥270', '九州乳業 牛乳 ¥178', '  2コX単178', 'ほうれん草 ¥98'].join('\n'), s.presets);
+  assert.deepEqual(r.found.map((f) => [f.name, f.qty, f.lines[0]]), [
+    ['牛奶', 1, '明治おいしい牛乳 ¥270'], ['牛奶', 2, '九州乳業 牛乳 ¥178'], ['葉菜', 1, 'ほうれん草 ¥98'],
+  ]);
+});
+
+test('入庫：同種類分開成兩筆；品項名、位置、期限照使用者改的', () => {
+  const s = L.initialState(id);
+  const milk = s.presets.find((p) => p.name === '牛奶');
+  const pork = s.presets.find((p) => p.name === '豬肉');
+  const out = L.addFromReceipt(s, [
+    { presetId: milk.id, qty: 1, label: '明治' },
+    { presetId: milk.id, qty: 2, label: '  ' },
+    { presetId: pork.id, qty: 1, location: 'freezer', expiry: '2027-02-01' },
+    { name: '玉米片', qty: 1, label: 'Kellogg', location: 'room', expiry: '2027-03-01' },
+  ], TODAY, id);
+  assert.deepEqual(out.items.map((i) => [i.name, i.label ?? null, i.qty, i.location, i.expiry]), [
+    ['牛奶', '明治', 1, 'fridge', '2027-01-02'],
+    ['牛奶', null, 2, 'fridge', '2027-01-02'],
+    ['豬肉', null, 1, 'freezer', '2027-02-01'],
+    ['玉米片', 'Kellogg', 1, 'room', '2027-03-01'],
+  ]);
+});
+
+test('入庫：改壞的位置、期限不採用，照預設', () => {
+  const s = L.initialState(id);
+  const milk = s.presets.find((p) => p.name === '牛奶');
+  const out = L.addFromReceipt(s, [{ presetId: milk.id, qty: 1, location: 'moon', expiry: '2027-02-30' }], TODAY, id);
+  assert.deepEqual([out.items[0].location, out.items[0].expiry], ['fridge', '2027-01-02']);
+});
+
+test('顯示名稱：種類・品項名；沒有品項名就只顯示種類', () => {
+  assert.equal(L.itemTitle({ name: '牛奶', label: '明治' }), '牛奶・明治');
+  assert.equal(L.itemTitle({ name: '牛奶', label: '' }), '牛奶');
+  assert.equal(L.itemTitle({ name: '牛奶' }), '牛奶');
+});
+
+test('學錯了改回來：同一個寫法改學到別的品項，舊品項的這個寫法要拿掉', () => {
+  let s = L.initialState(id);
+  const chicken = s.presets.find((p) => p.name === '雞肉');
+  const pork = s.presets.find((p) => p.name === '豬肉');
+  s = L.learnKeyword(s, chicken.id, '豚こま切れ'); // 選錯成雞肉
+  assert.equal(L.parseReceipt('豚こま切れ ¥398', s.presets).found[0].name, '雞肉');
+  s = L.learnKeyword(s, pork.id, '豚こま切れ'); // 改回豬肉
+  assert.equal(L.parseReceipt('豚こま切れ ¥398', s.presets).found[0].name, '豬肉');
+  assert.ok(!s.presets.find((p) => p.id === chicken.id).keywords.includes('豚こま切れ'));
+});

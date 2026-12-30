@@ -255,6 +255,7 @@ function renderFridge() {
           ${foodArt(i.name, i.category, 'art art-card')}
           <span class="card-text"><span class="card-title">${u !== 'ok' ? `<span class="dot ${u}"></span>` : ''}${esc(i.name)}
             <span class="muted">${esc(i.qty)}${esc(i.unit)}・${locLabel(i.location)}</span></span>
+          ${i.label ? `<span class="item-label">${esc(i.label)}</span>` : ''}
           <span class="card-days">${daysText(i.expiry)}</span></span>
         </button>
         <div class="card-btns">
@@ -358,6 +359,7 @@ function zoomView(zone) {
       ${foodArt(i.name, i.category)}
       <button type="button" class="zrow-main" data-action="edit-item" data-id="${i.id}">
         <b>${esc(i.name)} <span class="muted">${esc(i.qty)}${esc(i.unit)}</span></b>
+        ${i.label ? `<span class="item-label">${esc(i.label)}</span>` : ''}
         <span class="zrow-days ${u}">${daysText(i.expiry)}</span></button>
       <span class="zrow-btns">
         <button type="button" class="btn btn-primary" data-action="used" data-id="${i.id}">用完</button>
@@ -563,6 +565,7 @@ function openItemEditor(id) {
   const catOptions = CATEGORIES.map((c) => `<option ${c === draft.category ? 'selected' : ''}>${c}</option>`).join('');
   const body = `
     ${field('品名', `<input type="text" name="name" value="${esc(draft.name)}" placeholder="例如：咖哩塊" autocomplete="off">`)}
+    ${field('品項名 <span class="muted">（選填）</span>', `<input type="text" name="label" value="${esc(draft.label || '')}" placeholder="例如：明治、低脂" autocomplete="off">`)}
     ${field('分類', `<select name="category">${catOptions}</select>`)}
     ${field('數量', stepper('qty', draft.qty, `<input type="text" name="unit" class="unit" value="${esc(draft.unit)}" aria-label="單位">`))}
     ${field('位置', seg('location', LOCATIONS, draft.location))}
@@ -805,98 +808,161 @@ function openReceipt(text) {
 }
 
 function openReceiptResults(text, { store, found, unknown }) {
+  const t = today();
   const have = L.stockNames(state.inventory);
-  const picks = new Map(found.map((f) => [f.presetId, f.qty]));
-  // 認不出來的：choice = ''（不要）、'new'（當成新東西）或常買品項 id
-  // 以前選過的（或很像以前選過的）自動帶入，只是先選好，按「加入冰箱」才算
-  const unk = unknown.map((u) => {
-    const r = L.recallReceipt(state, u.name);
-    const ok = r && (r.choice === '' || r.choice === 'new' || state.presets.some((p) => p.id === r.choice));
-    return { ...u, qty: u.qty, choice: ok ? r.choice : '', newName: (ok && r.name) || L.receiptWord(u.name), memo: ok ? r : null };
-  });
-  // 選了什麼下拉選單已經看得到，這裡只說是「上次選過」還是「很像」
-  const memoText = (u) => (u.memo ? `<span class="muted small memo">🧠 ${u.memo.similar ? '跟以前選過的很像' : '上次選過'}</span>` : '');
-  const remembered = unk.filter((u) => u.memo && u.memo.choice !== '').length;
-  const unit = (id) => esc((state.presets.find((p) => p.id === id) || {}).unit || '');
-  const qtyBox = (key, id, n, unitHtml) => `<div class="mini-stepper">
-        <button type="button" data-${key}="${id}" data-delta="-1" aria-label="減少">−</button>
-        <span data-${key}v="${id}">${n}</span>${unitHtml}
-        <button type="button" data-${key}="${id}" data-delta="1" aria-label="增加">＋</button>
-      </div>`;
-  const rows = found.map((f) => `<li class="row" data-row="${f.presetId}">
-      <button type="button" class="check checked" data-pick="${f.presetId}" aria-label="選擇 ${esc(f.name)}">✓</button>
-      <div class="row-text"><b>${esc(f.name)}</b>
-        <span class="muted small">${esc(f.lines.join(' / '))}</span>
-        ${have.has(f.name) ? '<span class="badge">🏠 冰箱還有</span>' : ''}</div>
-      ${qtyBox('rq', f.presetId, f.qty, `<span class="muted small">${unit(f.presetId)}</span>`)}</li>`).join('');
+  const presetOf = (id) => state.presets.find((p) => p.id === id) || null;
+  // 每一行商品一列（同種類也分開）。choice：''（不要）、'new'（新東西）或常買品項 id
+  const rows = [
+    ...found.map((f) => ({ kind: 'found', init: f.presetId, on: true, text: f.text || f.lines[0], line: f.lines[0], choice: f.presetId, orig: f.presetId, qty: f.qty, newName: '', label: '', loc: null, exp: null, memo: null, open: false })),
+    ...unknown.map((u) => {
+      // 以前選過的（或很像以前選過的）自動帶入，只是先選好，按「加入冰箱」才算
+      const r = L.recallReceipt(state, u.name);
+      const ok = r && (r.choice === '' || r.choice === 'new' || presetOf(r.choice));
+      return { kind: 'unk', init: ok ? r.choice : '', on: true, text: u.name, line: u.line, choice: ok ? r.choice : '', orig: '', qty: u.qty,
+        newName: (ok && r.name) || L.receiptWord(u.name), label: '', loc: null, exp: null, memo: ok ? r : null, open: false };
+    }),
+  ];
+  const active = (r) => r.on && r.choice && (r.choice !== 'new' || r.newName.trim());
+  // 位置、期限：使用者改過就用改的，沒改就照種類的預設
+  const base = (r) => (r.choice === 'new' ? FALLBACK : presetOf(r.choice) || FALLBACK);
+  const locOf = (r) => r.loc || base(r).location;
+  const expOf = (r) => {
+    if (r.exp) return r.exp;
+    const b = base(r);
+    const def = addDays(t, b.days);
+    // 改了放哪裡（例如肉改冷凍）：照手動修改一樣的規則換算期限
+    return locOf(r) === b.location ? def : L.expiryAfterMove({ category: b.category, location: b.location, expiry: def }, locOf(r), t);
+  };
+  const needName = (r) => r.on && r.choice === 'new' && !r.newName.trim();
+  const sumText = (r) => {
+    if (needName(r)) return '⚠️ 要填名字才會加入';
+    const past = L.daysLeft(expOf(r), t) < 0 ? '・⚠️ 已過期' : '';
+    const home = r.kind === 'found' && have.has(kindName(r)) ? '・🏠 冰箱還有' : '';
+    return `${locLabel(locOf(r))}・到 ${shortDate(expOf(r))}${past}${home}`;
+  };
+  const dirty = () => rows.some((r) => r.label.trim() || r.locTouched || r.expTouched || r.choice !== r.init || !r.on);
+  const kindName = (r) => (r.choice === 'new' ? r.newName.trim() || '新東西' : (presetOf(r.choice) || {}).name || '不要');
+  // 選「不要」時標題顯示收據上的字（不然看起來像有個東西叫「不要」）
+  const title = (r) => (r.choice ? L.itemTitle({ name: kindName(r), label: r.label }) : r.text);
+  const unitOf = (r) => esc((r.choice && r.choice !== 'new' ? (presetOf(r.choice) || {}).unit : FALLBACK.unit) || '');
   const sel = (v, c) => (v === c ? ' selected' : '');
   const options = (c) => `<option value=""${sel('', c)}>不要（不是食物）</option><option value="new"${sel('new', c)}>＋ 當成新東西加入</option>
     <optgroup label="是這個常買品項">${state.presets.map((p) => `<option value="${esc(p.id)}"${sel(p.id, c)}>${esc(p.name)}</option>`).join('')}</optgroup>`;
-  const unkRows = unk.map((u, i) => `<li class="row unk${u.choice ? '' : ' done'}" data-urow="${i}">
-      <div class="row-text"><b>${esc(u.name)}</b>${memoText(u)}
-        <select class="unk-sel" data-usel="${i}" aria-label="${esc(u.name)} 是什麼">${options(u.choice)}</select>
-        <input type="text" class="unk-name" data-uname="${i}" value="${esc(u.newName)}" aria-label="新東西的名字" autocomplete="off"${u.choice === 'new' ? '' : ' hidden'}></div>
-      ${qtyBox('uq', i, u.qty, '')}</li>`).join('');
-  const chosen = () => unk.filter((u) => u.choice).length;
-  const label = () => `加入冰箱（${picks.size + chosen()} 項）`;
+  const memoText = (r) => (r.memo ? `<span class="muted small memo">🧠 ${r.memo.similar ? '跟以前選過的很像' : '上次選過'}</span>` : '');
+  const kindSelect = (r, i) => `<select class="unk-sel" data-rsel="${i}" aria-label="${esc(r.text)} 是什麼">${options(r.choice)}</select>`;
+  const rowHtml = (r, i) => {
+    const on = active(r);
+    const check = r.kind === 'found'
+      ? `<button type="button" class="check${r.on ? ' checked' : ''}" data-ron="${i}" aria-label="${r.on ? '不要' : '要'} ${esc(r.text)}">${r.on ? '✓' : ''}</button>` : '';
+    const detail = `<div class="r-detail"${r.open ? '' : ' hidden'}>
+        ${r.kind === 'found' ? `<label class="r-field"><span>種類</span>${kindSelect(r, i)}</label>` : ''}
+        ${r.choice === 'new' ? `<label class="r-field"><span>名字</span><input type="text" class="unk-name" data-rname="${i}" value="${esc(r.newName)}" autocomplete="off"></label>` : ''}
+        <label class="r-field"><span>品項名（選填）</span><input type="text" class="unk-name" data-rlabel="${i}" value="${esc(r.label)}" placeholder="例如：明治" autocomplete="off"></label>
+        <button type="button" class="r-edit r-fill" data-rfill="${i}">用收據上的名字：${esc(L.receiptWord(r.text))}</button>
+        <div class="r-field"><span>放哪裡</span><div class="seg">${LOCATIONS.map((l) => `<button type="button" data-rloc="${i}" data-val="${l.id}" class="${l.id === locOf(r) ? 'on' : ''}">${l.label}</button>`).join('')}</div></div>
+        <label class="r-field"><span>期限</span><input type="date" class="unk-name" data-rexp="${i}" value="${expOf(r)}"></label>
+      </div>`;
+    return `<li class="row rr${on ? '' : ' done'}" data-r="${i}">
+      ${check}
+      <div class="row-text"><b>${esc(title(r))}</b>
+        <span class="muted small">${esc(r.text)}</span>${memoText(r)}
+        ${r.kind === 'unk' ? kindSelect(r, i) : ''}
+        ${on || needName(r) ? `<span class="muted small r-sum">${sumText(r)}</span>` : ''}
+        ${on || needName(r) || r.kind === 'found' ? `<button type="button" class="r-edit" data-redit="${i}" aria-expanded="${r.open}">${r.open ? '收起' : '✏️ 修改'}</button>` : ''}
+        ${on || needName(r) || r.kind === 'found' ? detail : ''}
+      </div>
+      <div class="mini-stepper">
+        <button type="button" data-rq="${i}" data-delta="-1" aria-label="減少">−</button>
+        <span data-rqv="${i}">${r.qty}</span><span class="muted small">${unitOf(r)}</span>
+        <button type="button" data-rq="${i}" data-delta="1" aria-label="增加">＋</button>
+      </div></li>`;
+  };
+  const remembered = rows.filter((r) => r.memo && r.memo.choice !== '').length;
+  const nFound = rows.filter((r) => r.kind === 'found').length;
+  const nUnk = rows.length - nFound;
+  const label = () => `加入冰箱（${rows.filter(active).length} 項）`;
   const storeName = store ? storeLabel(store) : '';
-  const body = `<p class="note">${storeName ? `${esc(storeName)}的收據。` : ''}找到 ${found.length} 項常買品項。不要的點左邊圓圈取消，數量可以調整。</p>
-    ${found.length ? `<ul class="list">${rows}</ul>` : ''}
-    ${unk.length ? `<h3 class="sub-head">認不出來的（${unk.length} 項）</h3>
+  const list = (kind) => rows.map((r, i) => (r.kind === kind ? rowHtml(r, i) : '')).join('');
+  const body = `<p class="note">${storeName ? `${esc(storeName)}的收據。` : ''}找到 ${nFound} 項常買品項。每一項都可以按「✏️ 修改」改種類、加品項名、改放哪裡和期限；不要的點左邊圓圈取消。</p>
+    ${nFound ? `<ul class="list">${list('found')}</ul>` : ''}
+    ${nUnk ? `<h3 class="sub-head">認不出來的（${nUnk} 項）</h3>
     <p class="note">選它是哪個常買品項，或「當成新東西」，App 會記住，下次同樣或很像的寫法就自動帶入（🧠）；不是食物的留「不要」。${remembered ? `這次自動帶入 ${remembered} 項，請看一下對不對。` : ''}</p>
-    <ul class="list">${unkRows}</ul>` : ''}
+    <ul class="list">${list('unk')}</ul>` : ''}
     <button type="button" class="btn btn-wide btn-primary" data-add>${label()}</button>
     <button type="button" class="btn btn-wide" data-back>← 回上一步改文字</button>`;
-  openSheet('收據裡的品項', body, (e) => {
+  // 只重畫改到的那一列（輸入框正在打字時不重畫，免得游標跳掉）
+  const redraw = (i) => {
     const sheet = $('#sheet');
-    const pk = e.target.closest('[data-pick]');
-    if (pk) {
-      const pid = pk.dataset.pick;
-      if (picks.has(pid)) picks.delete(pid);
-      else picks.set(pid, Number($(`[data-rqv="${pid}"]`, sheet).textContent));
-      pk.classList.toggle('checked', picks.has(pid));
-      pk.textContent = picks.has(pid) ? '✓' : '';
-      $(`[data-row="${pid}"]`, sheet).classList.toggle('done', !picks.has(pid));
-      $('[data-add]', sheet).textContent = label();
-      return;
+    const li = $(`[data-r="${i}"]`, sheet);
+    if (li) li.outerHTML = rowHtml(rows[i], i);
+    $('[data-add]', sheet).textContent = label();
+  };
+  // 打字時不重畫整列（游標會跳掉），只更新標題、摘要、灰不灰、按鈕數字
+  const refresh = (i) => {
+    const sheet = $('#sheet');
+    const li = $(`[data-r="${i}"]`, sheet);
+    if (!li) return;
+    const r = rows[i];
+    $('.row-text > b', li).textContent = title(r);
+    const sum = $('.r-sum', li);
+    if (sum) sum.textContent = sumText(r);
+    li.classList.toggle('done', !active(r));
+    $('[data-add]', sheet).textContent = label();
+  };
+  openSheet('收據裡的品項', body, async (e) => {
+    const on = e.target.closest('[data-ron]');
+    if (on) { const i = Number(on.dataset.ron); rows[i].on = !rows[i].on; return redraw(i); }
+    const ed = e.target.closest('[data-redit]');
+    if (ed) { const i = Number(ed.dataset.redit); rows[i].open = !rows[i].open; return redraw(i); }
+    const lc = e.target.closest('[data-rloc]');
+    if (lc) {
+      const r = rows[Number(lc.dataset.rloc)];
+      // 肉類改冷凍／解凍：期限跟著變（expOf 會換算），除非期限自己改過
+      if (!r.expTouched) r.exp = null;
+      r.loc = lc.dataset.val;
+      r.locTouched = true;
+      return redraw(Number(lc.dataset.rloc));
     }
     const rq = e.target.closest('[data-rq]');
     if (rq) {
-      const pid = rq.dataset.rq;
-      const v = $(`[data-rqv="${pid}"]`, sheet);
-      const n = Math.max(1, Number(v.textContent) + Number(rq.dataset.delta));
-      v.textContent = n;
-      if (picks.has(pid)) picks.set(pid, n);
+      const r = rows[Number(rq.dataset.rq)];
+      r.qty = Math.max(1, r.qty + Number(rq.dataset.delta));
+      $(`[data-rqv="${rq.dataset.rq}"]`, $('#sheet')).textContent = r.qty;
       return;
     }
-    const uq = e.target.closest('[data-uq]');
-    if (uq) {
-      const u = unk[Number(uq.dataset.uq)];
-      u.qty = Math.max(1, u.qty + Number(uq.dataset.delta));
-      $(`[data-uqv="${uq.dataset.uq}"]`, sheet).textContent = u.qty;
-      return;
+    const fill = e.target.closest('[data-rfill]');
+    if (fill) {
+      const i = Number(fill.dataset.rfill);
+      rows[i].label = L.receiptWord(rows[i].text);
+      $(`[data-rlabel="${i}"]`, $('#sheet')).value = rows[i].label;
+      return refresh(i);
     }
-    if (e.target.closest('[data-back]')) return openReceipt(text);
+    if (e.target.closest('[data-back]')) {
+      if (dirty() && !(await confirmDialog('回上一步的話，剛剛改的會不見。確定要回去嗎？', '回上一步', '留在這裡'))) return;
+      return openReceipt(text);
+    }
     if (!e.target.closest('[data-add]')) return;
-    const list = [...picks].map(([presetId, qty]) => ({ presetId, qty }));
+    const picks = [];
     let next = state;
     let learned = 0;
-    for (const u of unk) {
-      const before = next;
-      next = L.rememberReceipt(next, u.name, u.choice, u.newName, !!(u.memo && u.memo.choice));
-      if (!u.choice) continue;
-      if (u.choice === 'new') {
-        if (u.newName.trim()) list.push({ name: u.newName.trim(), qty: u.qty });
-        if (next !== before && !(u.memo && !u.memo.similar && u.memo.name === u.newName.trim())) learned++;
-        continue;
+    for (const r of rows) {
+      if (r.kind === 'unk') {
+        const before = next;
+        next = L.rememberReceipt(next, r.text, r.on ? r.choice : '', r.newName, !!(r.memo && r.memo.choice));
+        if (r.choice === 'new' && next !== before && !(r.memo && !r.memo.similar && r.memo.name === r.newName.trim())) learned++;
       }
-      const same = list.find((x) => x.presetId === u.choice);
-      if (same) same.qty += u.qty; else list.push({ presetId: u.choice, qty: u.qty });
-      const after = L.learnKeyword(next, u.choice, u.name);
-      if (after !== next) learned++;
-      next = after;
+      if (!active(r)) continue;
+      const extra = { qty: r.qty, label: r.label, location: r.loc || undefined, expiry: r.exp || undefined };
+      if (r.choice === 'new') { picks.push({ name: r.newName.trim(), ...extra }); continue; }
+      picks.push({ presetId: r.choice, ...extra });
+      // 認不出來的選了常買品項、或認錯了改成別的：記住這個寫法
+      if (r.choice !== r.orig) {
+        const after = L.learnKeyword(next, r.choice, r.text);
+        if (after !== next) learned++;
+        next = after;
+      }
     }
-    if (!list.length) {
+    if (!picks.length) {
       // 什麼都沒加，但把建議改成「不要」了：還是要記住，下次才不會再建議
       if (next.receiptMemory !== state.receiptMemory) {
         closeSheet();
@@ -904,22 +970,27 @@ function openReceiptResults(text, { store, found, unknown }) {
       }
       return alert('還沒有選任何品項');
     }
-    const r = L.addFromReceipt(next, list, today());
+    const r = L.addFromReceipt(next, picks, t);
     closeSheet();
     commit(r.state, `✅ 已從收據加入 ${r.items.length} 項${learned ? `，記住 ${learned} 個新寫法` : ''}`);
   }, (e) => {
-    const sel = e.target.closest('[data-usel]');
-    if (sel) {
-      const i = Number(sel.dataset.usel);
-      unk[i].choice = sel.value;
-      const sheet = $('#sheet');
-      $(`[data-urow="${i}"]`, sheet).classList.toggle('done', !sel.value);
-      $(`[data-uname="${i}"]`, sheet).hidden = sel.value !== 'new';
-      $('[data-add]', sheet).textContent = label();
-      return;
+    const el = e.target;
+    const at = (k) => (el.dataset[k] !== undefined ? rows[Number(el.dataset[k])] : null);
+    let r;
+    if ((r = at('rsel'))) {
+      r.choice = el.value;
+      if (!r.expTouched) r.exp = null;
+      if (!r.locTouched) r.loc = null;
+      if (r.kind === 'unk' && el.value) r.open = r.open || el.value === 'new';
+      return redraw(Number(el.dataset.rsel));
     }
-    const nm = e.target.closest('[data-uname]');
-    if (nm) unk[Number(nm.dataset.uname)].newName = nm.value;
+    if ((r = at('rname'))) { r.newName = el.value; return refresh(el.dataset.rname); }
+    if ((r = at('rlabel'))) { r.label = el.value; return refresh(el.dataset.rlabel); }
+    if ((r = at('rexp'))) {
+      // 清空或日期不對：回到預設期限（摘要顯示的就是會存的）
+      if (isValidDate(el.value)) { r.exp = el.value; r.expTouched = true; } else { r.exp = null; r.expTouched = false; }
+      return refresh(el.dataset.rexp);
+    }
   });
 }
 

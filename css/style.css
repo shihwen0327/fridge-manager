@@ -310,7 +310,8 @@ main {
 }
 /* 上方把手：可以往下拖來關掉面板 */
 .sheet-head {
-  position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 20px 0 6px; z-index: 3;
+  position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 20px 16px 8px; margin: 0 -16px; z-index: 3;
+  background: var(--card); /* 往下捲時內容不會跟標題疊在一起 */
   touch-action: none; cursor: grab;
 }
 .grabber { position: absolute; top: 7px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--muted); opacity: 0.5; }
@@ -369,8 +370,19 @@ textarea:focus { outline: 2px solid var(--tint); }
 .sub-head { font-size: 15px; font-weight: 600; margin: 22px 6px 0; }
 .row.unk { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
 .row.unk .mini-stepper { margin-top: 2px; }
-.row.unk .memo { display: block; margin-top: 4px; color: var(--tint); }
-.row.unk .unk-sel, .row.unk .unk-name { margin-top: 8px; min-height: 40px; font-size: 15px; padding: 0 12px; border-radius: 12px; background: var(--fill); }
+.row.rr { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.row.rr .mini-stepper { margin-top: 2px; }
+.row.rr.done { opacity: 0.6; }
+.row.rr .r-sum { display: block; margin-top: 4px; }
+.row.rr .r-fill { justify-self: start; margin-top: -2px; font-weight: 400; font-size: 14px; text-align: left; }
+.item-label { display: block; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.rr .r-edit { display: inline-block; margin-top: 6px; padding: 6px 0; min-height: 32px; border: none; background: none; color: var(--tint); font-size: 15px; font-weight: 600; }
+.row.rr .r-detail { display: grid; gap: 8px; margin-top: 8px; }
+.row.rr .r-detail[hidden] { display: none; }
+.r-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.r-field .seg button { min-height: 36px; font-size: 14px; }
+.row.rr .memo, .row.unk .memo { display: block; margin-top: 4px; color: var(--tint); }
+.row.rr .unk-sel, .row.rr .unk-name, .row.unk .unk-sel, .row.unk .unk-name { margin-top: 8px; min-height: 40px; font-size: 15px; padding: 0 12px; border-radius: 12px; background: var(--fill); }
 .row.unk.done { opacity: 0.6; }
 .row.unk.done b { text-decoration: none; }
 
