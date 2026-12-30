@@ -24,6 +24,7 @@ export function initialState(makeId = newId) {
     shopping: [],
     lastBackup: null,
     presetsVersion: PRESETS_VERSION,
+    receiptMemory: {},
   };
 }
 
@@ -402,6 +403,82 @@ export function learnKeyword(state, presetId, word) {
   return savePreset(state, { ...p, keywords: [...list, w] });
 }
 
+/* ---------- 收據記憶 ---------- */
+
+// 最多記幾筆（太舊的先忘），相似度到多少算「很像」
+export const MEMORY_MAX = 300;
+const SIMILAR = 0.6;
+
+/** 記憶用的鑰匙：去掉容量、空格，片假名平假名、全形半形都當成一樣。 */
+function memoryKey(name) {
+  return normalizeText(receiptWord(name)).replace(/\s+/g, '');
+}
+
+/** 兩個寫法有多像（0～1）：相鄰兩個字一組，看有多少組一樣。 */
+export function similarity(a, b) {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const pairs = (s) => Array.from({ length: s.length - 1 }, (_, i) => s.slice(i, i + 2));
+  const left = pairs(a);
+  const pool = pairs(b);
+  let same = 0;
+  for (const p of left) {
+    const i = pool.indexOf(p);
+    if (i >= 0) { same++; pool.splice(i, 1); }
+  }
+  return (2 * same) / (a.length + b.length - 2);
+}
+
+/**
+ * 收據上認不出來的寫法，以前選過什麼？
+ * 回傳 null，或 { choice: ''（不要）/'new'（新東西）/常買品項 id, name（新東西的名字）, similar（是不是只是很像）}。
+ * 相似比對只拿自己教過的叫法和記過的新東西，不拿內建叫法（太短，容易亂猜）。
+ */
+export function recallReceipt(state, name) {
+  const key = memoryKey(name);
+  if ((key.match(LETTERS) || []).length < 2) return null;
+  const mem = state.receiptMemory || {};
+  const hit = mem[key];
+  if (hit) return { choice: hit.choice === 'new' ? 'new' : '', name: hit.name, similar: false };
+  let best = null;
+  const consider = (k, choice, newName) => {
+    const score = similarity(key, k);
+    if (score >= SIMILAR && (!best || score > best.score)) best = { score, choice, name: newName };
+  };
+  for (const [k, m] of Object.entries(mem)) if (m.choice === 'new') consider(k, 'new', m.name);
+  for (const p of state.presets) {
+    const builtIn = new Set((DEFAULT_KEYWORDS[p.name] || []).map(memoryKey));
+    for (const w of Array.isArray(p.keywords) ? p.keywords : []) {
+      const k = memoryKey(w);
+      if (!builtIn.has(k)) consider(k, p.id);
+    }
+  }
+  return best ? { choice: best.choice, name: best.name, similar: true } : null;
+}
+
+/**
+ * 記住這次怎麼選：「當成新東西」記名字；App 有建議但改成「不要」就記「不要」；
+ * 選常買品項時由 learnKeyword 記叫法，這裡把舊記憶拿掉。
+ */
+export function rememberReceipt(state, name, choice, newName = '', suggested = false) {
+  const key = memoryKey(name);
+  if ((key.match(LETTERS) || []).length < 2) return state;
+  const mem = { ...(state.receiptMemory || {}) };
+  let entry = null;
+  if (choice === 'new') {
+    if (!String(newName).trim()) return state;
+    entry = { choice: 'new', name: String(newName).trim() };
+  } else if (choice === '') {
+    if (!suggested) return state;
+    entry = { choice: 'skip' };
+  }
+  delete mem[key];
+  if (entry) mem[key] = entry; // 放到最後面＝最新
+  const keys = Object.keys(mem);
+  for (const k of keys.slice(0, Math.max(0, keys.length - MEMORY_MAX))) delete mem[k];
+  return { ...state, receiptMemory: mem };
+}
+
 /**
  * 把勾選的收據品項一次入庫；購物清單上同名還沒買的，一起標成已買。
  * picks：{ presetId, qty } 是常買品項；{ name, qty } 是不在常買品項的東西（冷藏 5 天）。
@@ -431,6 +508,13 @@ const LOC_IDS = LOCATIONS.map((l) => l.id);
 const STORE_IDS = STORES.map((s) => s.id);
 const STATUS = ['in', 'used', 'discarded'];
 
+/** 收據記憶：格式不對的就丟掉（不讓整個匯入失敗）。 */
+function okMemory(mem) {
+  if (!mem || typeof mem !== 'object' || Array.isArray(mem)) return {};
+  return Object.fromEntries(Object.entries(mem).filter(([, m]) => m
+    && ((m.choice === 'new' && typeof m.name === 'string' && m.name.trim()) || m.choice === 'skip')));
+}
+
 /** 檢查備份檔內容；回傳 { ok, state } 或 { ok:false, error }。 */
 export function parseBackup(obj) {
   const fail = (error) => ({ ok: false, error });
@@ -456,6 +540,7 @@ export function parseBackup(obj) {
       shopping,
       lastBackup: obj.lastBackup || null,
       presetsVersion: obj.presetsVersion,
+      receiptMemory: okMemory(obj.receiptMemory),
     }),
   };
 }
