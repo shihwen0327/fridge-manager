@@ -8,6 +8,8 @@ import {
 } from './defaults.js';
 
 export const DATA_VERSION = 1;
+// 預設常買品項的版本：加了新的預設食材就加 1，舊資料打開時會自動補一次
+export const PRESETS_VERSION = 2;
 
 export function newId() {
   if (globalThis.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -21,7 +23,24 @@ export function initialState(makeId = newId) {
     presets: DEFAULT_PRESETS.map((p) => ({ id: makeId(), ...p })),
     shopping: [],
     lastBackup: null,
+    presetsVersion: PRESETS_VERSION,
   };
+}
+
+/** 存在手機裡的資料是哪一版的預設食材（讀不出來就當成 null）。 */
+export function storedPresetsVersion(raw) {
+  try { return JSON.parse(raw).presetsVersion ?? null; } catch { return null; }
+}
+
+/**
+ * 舊資料補上新版的預設食材（只補一次）：已經有同名的不重複、不改；
+ * 補過之後自己刪掉的也不會再跑回來。不用補就回傳原本那份資料。
+ */
+export function upgradeState(state, makeId = newId) {
+  if (!state || (state.presetsVersion || 1) >= PRESETS_VERSION) return state;
+  const have = new Set(state.presets.map((p) => p.name));
+  const added = DEFAULT_PRESETS.slice(15).filter((p) => !have.has(p.name)).map((p) => ({ id: makeId(), ...p }));
+  return { ...state, presets: [...state.presets, ...added], presetsVersion: PRESETS_VERSION };
 }
 
 /* ---------- 期限 ---------- */
@@ -430,12 +449,13 @@ export function parseBackup(obj) {
   }
   return {
     ok: true,
-    state: {
+    state: upgradeState({
       version: DATA_VERSION,
       inventory,
       presets: presets.map((p) => ({ ...p, id: p.id || newId(), category: CATEGORIES.includes(p.category) ? p.category : '其他' })),
       shopping,
       lastBackup: obj.lastBackup || null,
-    },
+      presetsVersion: obj.presetsVersion,
+    }),
   };
 }

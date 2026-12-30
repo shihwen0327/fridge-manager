@@ -65,6 +65,18 @@ const CATEGORY = {
   蛋奶豆製品: DRAW['牛奶'],
   蔬菜: () => line(`<path d="M28 56l2-18h4l2 18z" fill="#a6d98a"/>`
     + `<path d="M16 34q-6-12 6-16q2-10 12-8q10-4 14 6q10 2 6 14q-2 6-10 6h-22q-6 0-6-2z" fill="#5fb85a"/>`) + face(33, 26, 0.75),
+  // 水果：紅蘋果＋葉子
+  水果: () => line(`<path d="M32 16q-2-8 3-11" fill="none"/><path d="M34 13q8-8 15-3q-6 8-15 3z" fill="#6cc46a"/>`
+    + `<path d="M32 18q-8-6-16-1q-8 6-6 19q3 16 14 19q4 1 8-1q4 2 8 1q11-3 14-19q2-13-6-19q-8-5-16 1z" fill="#ef5b5b"/>`
+    + `<path d="M18 26q2-4 6-5" fill="none" stroke="#fff" stroke-width="2.4" opacity=".8"/>`) + face(32, 36, 0.8),
+  // 主食：一碗白飯
+  主食: () => line(`<path d="M12 30q0-16 20-16t20 16z" fill="#fffaf0"/>`
+    + `<path d="M8 30h48q-2 20-24 24q-22-4-24-24z" fill="#7fb6e8"/><path d="M22 54h20l-2 4h-16z" fill="#5d97cf"/>`
+    + `<path d="M20 20l2-1M30 17l2 1M40 20l2-1" fill="none" stroke="#e8dcc0"/>`) + face(32, 40, 0.75),
+  // 甜點：焦糖布丁
+  甜點: () => line(`<ellipse cx="32" cy="54" rx="24" ry="5" fill="#fff"/>`
+    + `<path d="M18 52l4-30h20l4 30z" fill="#ffd66b"/><path d="M22 22h20l1 6q-4 4-6 0q-4 5-8 0q-3 4-6 0z" fill="#a8582a"/>`
+    + `<path d="M24 32v12" fill="none" stroke="#fff" stroke-width="2.4" opacity=".7"/>`) + face(32, 40, 0.75),
   冷凍食品: DRAW['冷凍蔬菜'],
   其他: () => line(`<rect x="16" y="10" width="32" height="9" rx="3" fill="#ffcf5a"/><path d="M18 19h28v31q0 6-6 6h-16q-6 0-6-6z" fill="#fff1d6"/>`
     + `<rect x="18" y="30" width="28" height="12" fill="#ffe2a3"/>`) + face(32, 36, 0.8),

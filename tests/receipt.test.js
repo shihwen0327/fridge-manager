@@ -17,7 +17,7 @@ const GYOMU = [
   '国産若鶏ムネ肉 2kg        ※798',
   '冷凍ほうれん草 500g       ※316',
   '  2コX単158',
-  'ﾌﾟﾚｰﾝﾖｰｸﾞﾙﾄ 400g          ※138',
+  'ｺｰﾝﾌﾚｰｸ 400g             ※138',
   '  3コX単46',
   'たまねぎ 3玉              ※198',
   '小計                     1588',
@@ -37,8 +37,8 @@ const TRIAL = [
   '*ｷｬﾍﾞﾂ                  158',
   '*ｷﾞｭｳﾆｭｳ 1000ML          396',
   '   @198 X 2',
-  '*ﾎﾟﾃﾄﾁｯﾌﾟｽ ｳｽｼｵ          98',
-  '*ﾅｯﾄｳ 3P                 88',
+  '*ﾏﾖﾈｰｽﾞ ﾊｰﾌ              98',
+  '*ｺｰﾋｰ ﾌﾞﾗｯｸ 3P           88',
   '   値引                  -20',
   '合計 6点               ¥978',
   'PayPay                 ¥978',
@@ -61,17 +61,17 @@ test('收據：トライアル的「@198 X 2」會算成 2 件，牛乳不會變
 test('收據：認不出來的商品會列出來（含件數），店名、日期、合計、值引不會', () => {
   const s = L.initialState(id);
   const g = L.parseReceipt(GYOMU, s.presets);
-  assert.deepEqual(g.unknown.map((u) => [u.name, u.qty]), [['プレーンヨーグルト 400g', 3]]);
+  assert.deepEqual(g.unknown.map((u) => [u.name, u.qty]), [['コーンフレーク 400g', 3]]);
   const t = L.parseReceipt(TRIAL, s.presets);
-  assert.deepEqual(t.unknown.map((u) => [u.name, u.qty]), [['ポテトチップス ウスシオ', 1], ['ナットウ 3P', 1]]);
+  assert.deepEqual(t.unknown.map((u) => [u.name, u.qty]), [['マヨネーズ ハーフ', 1], ['コーヒー ブラック 3P', 1]]);
 });
 
 test('收據：原況文字把價格拆成另一欄時，價格行不會被當成商品', () => {
   const s = L.initialState(id);
-  const text = ['国産豚こま切れ', '絹豆腐', 'ﾊﾞﾅﾅ', '¥398', '※98', '198', '-20'].join('\n');
+  const text = ['国産豚こま切れ', '絹豆腐', 'ｺｰﾋｰ', '¥398', '※98', '198', '-20'].join('\n');
   const r = L.parseReceipt(text, s.presets);
   assert.deepEqual(qtys(r.found), { 豬肉: 1, 豆腐: 1 });
-  assert.deepEqual(r.unknown.map((u) => u.name), ['バナナ']);
+  assert.deepEqual(r.unknown.map((u) => u.name), ['コーヒー']);
 });
 
 test('收據：其他件數寫法也認得', () => {
@@ -143,10 +143,10 @@ test('收據：業務スーパー實際格式——條碼行、部門代碼、�
   const s = L.initialState(id);
   const r = L.parseReceipt(GYOMU_AI, s.presets);
   assert.equal(r.store, 'gyomu');
-  assert.deepEqual(qtys(r.found), { 葉菜: 1 });
+  assert.deepEqual(qtys(r.found), { 葉菜: 1, 冷凍炸物: 1 });
   assert.equal(r.found[0].lines[0], '000051*小松菜');
   assert.deepEqual(r.unknown.map((u) => u.name), [
-    'アンパンマンの朝の', 'ハッシュドポテト', '九州乳業 くじゅう', '明治乳業 おいしい',
+    'アンパンマンの朝の', '九州乳業 くじゅう', '明治乳業 おいしい',
   ]);
 });
 
@@ -156,7 +156,7 @@ test('收據：品名被拆成兩行時接回去，學到的寫法下次就認�
   const first = L.parseReceipt(GYOMU_AI, s.presets).unknown.find((u) => u.name.startsWith('明治'));
   s = L.learnKeyword(s, milk.id, first.name);
   const again = L.parseReceipt(GYOMU_AI, s.presets);
-  assert.deepEqual(qtys(again.found), { 葉菜: 1, 牛奶: 1 });
+  assert.deepEqual(qtys(again.found), { 葉菜: 1, 冷凍炸物: 1, 牛奶: 1 });
 });
 
 test('收據：業務スーパー只買一樣東西時（只有一行部門代碼），也照同樣格式處理', () => {
@@ -177,6 +177,19 @@ test('收據：AI 把 JAN 條碼和品名寫在同一行時，還是抓品名', 
     'くじゅう ¥178',
     '合計 ¥889',
   ].join('\n'), s.presets);
-  assert.deepEqual(qtys(r.found), { 葉菜: 1 });
-  assert.deepEqual(r.unknown.map((u) => u.name), ['ハッシュドポテト', '明治乳業 おいしい', '九州乳業 くじゅう']);
+  assert.deepEqual(qtys(r.found), { 葉菜: 1, 冷凍炸物: 1 });
+  assert.deepEqual(r.unknown.map((u) => u.name), ['明治乳業 おいしい', '九州乳業 くじゅう']);
+});
+
+test('收據：新食材的日文叫法認得到，而且不會搶走別的品項', () => {
+  const s = L.initialState(id);
+  const r = L.parseReceipt([
+    '豚ひき肉 ¥398', 'ベーコン ¥198', 'ミニトマト ¥258', 'もやし ¥29', 'バナナ ¥178', '食パン ¥128',
+    '冷凍うどん ¥198', 'プリン ¥98', 'アイスクリーム ¥158', '厚揚げ ¥88', '玉ねぎ ¥198', '牛乳 ¥218',
+    'アンパンマンの朝の ¥158', '米国産牛肩ロース ¥598',
+  ].join('\n'), s.presets);
+  assert.deepEqual(qtys(r.found), {
+    絞肉: 1, 培根: 1, 番茄: 1, 豆芽菜: 1, 香蕉: 1, 吐司: 1, 冷凍烏龍麵: 1, 布丁: 1, 冰淇淋: 1, 油豆腐: 1, 洋蔥: 1, 牛奶: 1, 牛肉: 1,
+  });
+  assert.deepEqual(r.unknown.map((u) => u.name), ['アンパンマンの朝の']);
 });
