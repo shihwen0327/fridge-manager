@@ -297,6 +297,11 @@ export function receiptWord(name) {
   return word || String(name ?? '').trim();
 }
 
+/** 收據上的一行 → 品項名：去掉代碼、記號、價格、容量，半形片假名變全形。 */
+export function receiptLabel(line) {
+  return receiptWord(cleanName(line).normalize('NFKC'));
+}
+
 /** 認得收據是哪一家。 */
 export function detectStore(text) {
   const norm = normalizeText(text);

@@ -300,3 +300,13 @@ test('學錯了改回來：同一個寫法改學到別的品項，舊品項的�
   assert.equal(L.parseReceipt('豚こま切れ ¥398', s.presets).found[0].name, '豬肉');
   assert.ok(!s.presets.find((p) => p.id === chicken.id).keywords.includes('豚こま切れ'));
 });
+
+test('品項名自動帶入：收據上的名字去掉代碼、價格、容量，半形片假名變全形', () => {
+  assert.equal(L.receiptLabel('明治おいしい牛乳 ¥270'), '明治おいしい牛乳');
+  assert.equal(L.receiptLabel('000300＊明治乳業 おいしい ¥270'), '明治乳業 おいしい');
+  assert.equal(L.receiptLabel('国産若鶏もも肉 2kg ※798'), '国産若鶏もも肉');
+  assert.equal(L.receiptLabel('*ｷﾞｭｳﾆｭｳ 1000ML 198'), 'ギュウニュウ');
+  const s = L.initialState(id);
+  const f = L.parseReceipt('4902705126558JAN 000300＊明治乳業 おいしい牛乳 ¥270', s.presets).found[0];
+  assert.equal(L.receiptLabel(f.text), '明治乳業 おいしい牛乳');
+});
