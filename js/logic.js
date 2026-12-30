@@ -82,6 +82,12 @@ export function findPreset(presets, name) {
   return presets.find((p) => p.name === key) || null;
 }
 
+/** 畫面上顯示的名字：種類・品項名（品項名是使用者自己加的，可以沒有）。 */
+export function itemTitle(item) {
+  const label = String(item.label ?? '').trim();
+  return label ? `${item.name}・${label}` : item.name;
+}
+
 /** 用常買品項做出一筆庫存。 */
 export function itemFromPreset(preset, today, makeId = newId) {
   return {
@@ -342,7 +348,7 @@ function receiptLines(text) {
 
 export function parseReceipt(text, presets) {
   const keys = presets.map((p) => ({ p, words: presetKeywords(p) }));
-  const found = new Map();
+  const found = []; // 每一行商品各自一筆（同種類也分開，讓使用者各自改）
   const unknown = [];
   let last = null; // 上一個商品：件數行要算在它身上
   const { lines, coded } = receiptLines(text);
@@ -366,12 +372,9 @@ export function parseReceipt(text, presets) {
     const n = lineQty(norm);
     if (best) {
       const per = Number(best.p.qty) || 1;
-      const hit = found.get(best.p.id) || { presetId: best.p.id, name: best.p.name, qty: 0, lines: [] };
-      hit.qty += n * per;
-      hit.lines.push(line);
-      found.set(best.p.id, hit);
-      let cur = n;
-      last = { setQty: (k) => { hit.qty += (k - cur) * per; cur = k; } };
+      const hit = { presetId: best.p.id, name: best.p.name, qty: n * per, lines: [line], text: cleanName(line) };
+      found.push(hit);
+      last = { setQty: (k) => { hit.qty = k * per; } };
       continue;
     }
     // 有部門代碼的收據，商品一定有代碼：沒有代碼的行（店名、公司名）不列出來
@@ -382,7 +385,7 @@ export function parseReceipt(text, presets) {
     unknown.push(u);
     last = { setQty: (k) => { u.qty = k; } };
   }
-  return { store: detectStore(text), found: [...found.values()], unknown };
+  return { store: detectStore(text), found, unknown };
 }
 
 /** 只要對應到的常買品項（舊的用法）。 */
@@ -396,11 +399,19 @@ export function learnKeyword(state, presetId, word) {
   if ((w.match(LETTERS) || []).length < 2) return state;
   const p = state.presets.find((x) => x.id === presetId);
   if (!p) return state;
-  const list = Array.isArray(p.keywords) ? p.keywords : [...(DEFAULT_KEYWORDS[p.name] || [])];
-  if (list.some((k) => normalizeText(k) === normalizeText(w))) {
-    return Array.isArray(p.keywords) ? state : savePreset(state, { ...p, keywords: list });
+  const same = (k) => normalizeText(k).replace(/\s+/g, '') === normalizeText(w).replace(/\s+/g, '');
+  // 以前學錯到別的品項：那邊的這個寫法拿掉，不然會一直被認成舊的
+  let next = state;
+  for (const o of state.presets) {
+    if (o.id !== p.id && Array.isArray(o.keywords) && o.keywords.some(same)) {
+      next = savePreset(next, { ...o, keywords: o.keywords.filter((k) => !same(k)) });
+    }
   }
-  return savePreset(state, { ...p, keywords: [...list, w] });
+  const list = Array.isArray(p.keywords) ? p.keywords : [...(DEFAULT_KEYWORDS[p.name] || [])];
+  if (list.some(same)) {
+    return Array.isArray(p.keywords) ? next : savePreset(next, { ...p, keywords: list });
+  }
+  return savePreset(next, { ...p, keywords: [...list, w] });
 }
 
 /* ---------- 收據記憶 ---------- */
@@ -482,14 +493,21 @@ export function rememberReceipt(state, name, choice, newName = '', suggested = f
 /**
  * 把勾選的收據品項一次入庫；購物清單上同名還沒買的，一起標成已買。
  * picks：{ presetId, qty } 是常買品項；{ name, qty } 是不在常買品項的東西（冷藏 5 天）。
+ * 每個 pick 各自一筆（同種類也不合併）；可以另外帶 label（品項名）、location、expiry 蓋掉預設。
  */
 export function addFromReceipt(state, picks, today, makeId = newId) {
   const items = [];
-  for (const { presetId, name, qty } of picks) {
+  for (const { presetId, name, qty, label, location, expiry } of picks) {
     const p = presetId
       ? state.presets.find((x) => x.id === presetId)
       : (name && String(name).trim() ? (findPreset(state.presets, String(name)) || { ...FALLBACK, name: String(name).trim() }) : null);
-    if (p) items.push(itemFromPreset({ ...p, qty: Number(qty) > 0 ? Number(qty) : p.qty }, today, makeId));
+    if (!p) continue;
+    const item = itemFromPreset({ ...p, qty: Number(qty) > 0 ? Number(qty) : p.qty }, today, makeId);
+    if (LOCATIONS.some((l) => l.id === location)) item.location = location;
+    if (isValidDate(expiry)) item.expiry = expiry;
+    const tag = String(label ?? '').trim();
+    if (tag) item.label = tag;
+    items.push(item);
   }
   const names = new Set(items.map((i) => i.name));
   return {
