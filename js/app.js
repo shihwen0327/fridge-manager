@@ -813,13 +813,13 @@ function openReceiptResults(text, { store, found, unknown }) {
   const presetOf = (id) => state.presets.find((p) => p.id === id) || null;
   // 每一行商品一列（同種類也分開）。choice：''（不要）、'new'（新東西）或常買品項 id
   const rows = [
-    ...found.map((f) => ({ kind: 'found', init: f.presetId, on: true, text: f.text || f.lines[0], line: f.lines[0], choice: f.presetId, orig: f.presetId, qty: f.qty, newName: '', label: '', loc: null, exp: null, memo: null, open: false })),
+    ...found.map((f) => ({ kind: 'found', init: f.presetId, on: true, text: f.text || f.lines[0], line: f.lines[0], choice: f.presetId, orig: f.presetId, qty: f.qty, newName: '', label: L.receiptLabel(f.text || f.lines[0]), loc: null, exp: null, memo: null, open: false })),
     ...unknown.map((u) => {
       // 以前選過的（或很像以前選過的）自動帶入，只是先選好，按「加入冰箱」才算
       const r = L.recallReceipt(state, u.name);
       const ok = r && (r.choice === '' || r.choice === 'new' || presetOf(r.choice));
       return { kind: 'unk', init: ok ? r.choice : '', on: true, text: u.name, line: u.line, choice: ok ? r.choice : '', orig: '', qty: u.qty,
-        newName: (ok && r.name) || L.receiptWord(u.name), label: '', loc: null, exp: null, memo: ok ? r : null, open: false };
+        newName: (ok && r.name) || L.receiptWord(u.name), label: L.receiptLabel(u.name), loc: null, exp: null, memo: ok ? r : null, open: false };
     }),
   ];
   const active = (r) => r.on && r.choice && (r.choice !== 'new' || r.newName.trim());
@@ -840,10 +840,13 @@ function openReceiptResults(text, { store, found, unknown }) {
     const home = r.kind === 'found' && have.has(kindName(r)) ? '・🏠 冰箱還有' : '';
     return `${locLabel(locOf(r))}・到 ${shortDate(expOf(r))}${past}${home}`;
   };
-  const dirty = () => rows.some((r) => r.label.trim() || r.locTouched || r.expTouched || r.choice !== r.init || !r.on);
+  // 品項名自動帶入收據上的名字；「當成新東西」名字已經是收據上的字，就不再重複帶
+  const labelOf = (r) => (r.choice === 'new' && !r.labelTouched ? '' : r.label);
+  const srcHidden = (r) => title(r).includes(L.receiptLabel(r.text)); // 標題已經有收據名字就不重複顯示
+  const dirty = () => rows.some((r) => r.labelTouched || r.locTouched || r.expTouched || r.choice !== r.init || !r.on);
   const kindName = (r) => (r.choice === 'new' ? r.newName.trim() || '新東西' : (presetOf(r.choice) || {}).name || '不要');
   // 選「不要」時標題顯示收據上的字（不然看起來像有個東西叫「不要」）
-  const title = (r) => (r.choice ? L.itemTitle({ name: kindName(r), label: r.label }) : r.text);
+  const title = (r) => (r.choice ? L.itemTitle({ name: kindName(r), label: labelOf(r) }) : r.text);
   const unitOf = (r) => esc((r.choice && r.choice !== 'new' ? (presetOf(r.choice) || {}).unit : FALLBACK.unit) || '');
   const sel = (v, c) => (v === c ? ' selected' : '');
   const options = (c) => `<option value=""${sel('', c)}>不要（不是食物）</option><option value="new"${sel('new', c)}>＋ 當成新東西加入</option>
@@ -857,15 +860,14 @@ function openReceiptResults(text, { store, found, unknown }) {
     const detail = `<div class="r-detail"${r.open ? '' : ' hidden'}>
         ${r.kind === 'found' ? `<label class="r-field"><span>種類</span>${kindSelect(r, i)}</label>` : ''}
         ${r.choice === 'new' ? `<label class="r-field"><span>名字</span><input type="text" class="unk-name" data-rname="${i}" value="${esc(r.newName)}" autocomplete="off"></label>` : ''}
-        <label class="r-field"><span>品項名（選填）</span><input type="text" class="unk-name" data-rlabel="${i}" value="${esc(r.label)}" placeholder="例如：明治" autocomplete="off"></label>
-        <button type="button" class="r-edit r-fill" data-rfill="${i}">用收據上的名字：${esc(L.receiptWord(r.text))}</button>
+        <label class="r-field"><span>品項名（可以改或清掉）</span><input type="text" class="unk-name" data-rlabel="${i}" value="${esc(labelOf(r))}" placeholder="例如：明治" autocomplete="off"></label>
         <div class="r-field"><span>放哪裡</span><div class="seg">${LOCATIONS.map((l) => `<button type="button" data-rloc="${i}" data-val="${l.id}" class="${l.id === locOf(r) ? 'on' : ''}">${l.label}</button>`).join('')}</div></div>
         <label class="r-field"><span>期限</span><input type="date" class="unk-name" data-rexp="${i}" value="${expOf(r)}"></label>
       </div>`;
     return `<li class="row rr${on ? '' : ' done'}" data-r="${i}">
       ${check}
       <div class="row-text"><b>${esc(title(r))}</b>
-        <span class="muted small">${esc(r.text)}</span>${memoText(r)}
+        <span class="muted small r-src"${srcHidden(r) ? ' hidden' : ''}>${esc(r.text)}</span>${memoText(r)}
         ${r.kind === 'unk' ? kindSelect(r, i) : ''}
         ${on || needName(r) ? `<span class="muted small r-sum">${sumText(r)}</span>` : ''}
         ${on || needName(r) || r.kind === 'found' ? `<button type="button" class="r-edit" data-redit="${i}" aria-expanded="${r.open}">${r.open ? '收起' : '✏️ 修改'}</button>` : ''}
@@ -904,6 +906,7 @@ function openReceiptResults(text, { store, found, unknown }) {
     if (!li) return;
     const r = rows[i];
     $('.row-text > b', li).textContent = title(r);
+    $('.r-src', li).hidden = srcHidden(r);
     const sum = $('.r-sum', li);
     if (sum) sum.textContent = sumText(r);
     li.classList.toggle('done', !active(r));
@@ -930,13 +933,6 @@ function openReceiptResults(text, { store, found, unknown }) {
       $(`[data-rqv="${rq.dataset.rq}"]`, $('#sheet')).textContent = r.qty;
       return;
     }
-    const fill = e.target.closest('[data-rfill]');
-    if (fill) {
-      const i = Number(fill.dataset.rfill);
-      rows[i].label = L.receiptWord(rows[i].text);
-      $(`[data-rlabel="${i}"]`, $('#sheet')).value = rows[i].label;
-      return refresh(i);
-    }
     if (e.target.closest('[data-back]')) {
       if (dirty() && !(await confirmDialog('回上一步的話，剛剛改的會不見。確定要回去嗎？', '回上一步', '留在這裡'))) return;
       return openReceipt(text);
@@ -952,7 +948,7 @@ function openReceiptResults(text, { store, found, unknown }) {
         if (r.choice === 'new' && next !== before && !(r.memo && !r.memo.similar && r.memo.name === r.newName.trim())) learned++;
       }
       if (!active(r)) continue;
-      const extra = { qty: r.qty, label: r.label, location: r.loc || undefined, expiry: r.exp || undefined };
+      const extra = { qty: r.qty, label: labelOf(r), location: r.loc || undefined, expiry: r.exp || undefined };
       if (r.choice === 'new') { picks.push({ name: r.newName.trim(), ...extra }); continue; }
       picks.push({ presetId: r.choice, ...extra });
       // 認不出來的選了常買品項、或認錯了改成別的：記住這個寫法
@@ -985,7 +981,7 @@ function openReceiptResults(text, { store, found, unknown }) {
       return redraw(Number(el.dataset.rsel));
     }
     if ((r = at('rname'))) { r.newName = el.value; return refresh(el.dataset.rname); }
-    if ((r = at('rlabel'))) { r.label = el.value; return refresh(el.dataset.rlabel); }
+    if ((r = at('rlabel'))) { r.label = el.value; r.labelTouched = true; return refresh(el.dataset.rlabel); }
     if ((r = at('rexp'))) {
       // 清空或日期不對：回到預設期限（摘要顯示的就是會存的）
       if (isValidDate(el.value)) { r.exp = el.value; r.expTouched = true; } else { r.exp = null; r.expTouched = false; }

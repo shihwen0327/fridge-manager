@@ -374,7 +374,6 @@ textarea:focus { outline: 2px solid var(--tint); }
 .row.rr .mini-stepper { margin-top: 2px; }
 .row.rr.done { opacity: 0.6; }
 .row.rr .r-sum { display: block; margin-top: 4px; }
-.row.rr .r-fill { justify-self: start; margin-top: -2px; font-weight: 400; font-size: 14px; text-align: left; }
 .item-label { display: block; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.rr .r-edit { display: inline-block; margin-top: 6px; padding: 6px 0; min-height: 32px; border: none; background: none; color: var(--tint); font-size: 15px; font-weight: 600; }
 .row.rr .r-detail { display: grid; gap: 8px; margin-top: 8px; }
