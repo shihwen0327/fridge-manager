@@ -470,11 +470,18 @@ function renderAdd() {
     return `${head}<ul class="list">${rows}</ul>
       <button type="button" class="btn btn-wide btn-primary" data-action="preset-new">＋ 新增常買品項</button>`;
   }
-  const grid = state.presets.map((p) => `<button type="button" class="big" data-action="quick-add" data-id="${p.id}">
-      ${foodArt(p.name, p.category, 'art art-big')}<span class="big-name">${esc(p.name)}</span><span class="big-sub">${locLabel(p.location)}・${p.days}天</span></button>`).join('');
-  return `${head}<div class="grid">${grid}</div>
+  const big = (p) => `<button type="button" class="big" data-action="quick-add" data-id="${p.id}">
+      ${foodArt(p.name, p.category, 'art art-big')}<span class="big-name">${esc(p.name)}</span><span class="big-sub">${locLabel(p.location)}・${p.days}天</span></button>`;
+  // 品項多了，照分類分段（分類內維持自己排的順序）；不認得的分類放「其他」
+  const catOf = (p) => (CATEGORIES.includes(p.category) ? p.category : '其他');
+  const groups = CATEGORIES.map((c) => {
+    const ps = state.presets.filter((p) => catOf(p) === c);
+    return ps.length ? `<section><h2 class="group">${c}</h2><div class="grid">${ps.map(big).join('')}</div></section>` : '';
+  }).join('');
+  return `${head}
     <button type="button" class="btn btn-wide btn-primary" data-action="receipt">🧾 掃描收據（レシート）</button>
-    <button type="button" class="btn btn-wide" data-action="manual-add">✍️ 手動輸入其他東西</button>`;
+    <button type="button" class="btn btn-wide" data-action="manual-add">✍️ 手動輸入其他東西</button>
+    ${groups}`;
 }
 
 /* ================= 購物清單頁 ================= */
@@ -1079,7 +1086,8 @@ function init() {
   });
   // 隔天再打開時，重新算剩幾天
   document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
-  if (!localStorage.getItem('fridge-manager-v1')) saveState(state);
+  // 第一次打開，或剛自動補上新的預設食材：馬上存起來（不然每次打開都要重補）
+  if (!localStorage.getItem('fridge-manager-v1') || L.storedPresetsVersion(localStorage.getItem('fridge-manager-v1')) !== state.presetsVersion) saveState(state);
   askPersist();
   render();
   if ('serviceWorker' in navigator) {

@@ -31,7 +31,8 @@ test('顏色：過期紅、剩 0～2 天橘', () => {
 test('預設常買品項：天數和位置照規格', () => {
   const s = L.initialState(id);
   const get = (name) => L.findPreset(s.presets, name);
-  assert.equal(s.presets.length, 15);
+  assert.equal(s.presets.length, 55);
+  assert.equal(s.presetsVersion, L.PRESETS_VERSION);
   assert.deepEqual([get('雞肉').days, get('雞肉').location], [2, 'fridge']);
   assert.equal(get('雞蛋').days, 14);
   assert.equal(get('高麗菜').days, 10);
@@ -157,7 +158,7 @@ test('收據：日文品名對應到常買品項，牛乳不會被當成牛肉',
   ].join('\n');
   const r = L.matchReceipt(receipt, s.presets);
   const got = Object.fromEntries(r.map((x) => [x.name, x.qty]));
-  assert.deepEqual(got, { 雞肉: 1, 牛奶: 1, 牛肉: 1, 雞蛋: 1, 高麗菜: 1, 冷凍蔬菜: 2 });
+  assert.deepEqual(got, { 雞肉: 1, 牛奶: 1, 牛肉: 1, 雞蛋: 1, 高麗菜: 1, 冷凍蔬菜: 2, 零食: 1 });
 });
 
 test('收據：同一品項出現兩行會加總；全形半形、片假名平假名都認得', () => {
@@ -182,4 +183,53 @@ test('收據：舊資料沒有叫法欄位時，用內建叫法', () => {
   const p = { name: '雞肉', category: '肉類' };
   assert.ok(L.presetKeywords(p).includes(L.normalizeText('鶏')));
   assert.deepEqual(L.matchReceipt('', [p]), []);
+});
+
+test('更多食材：有甜點、水果、主食分類，名字不重複', () => {
+  const s = L.initialState(id);
+  const get = (name) => L.findPreset(s.presets, name);
+  assert.deepEqual([get('布丁').category, get('布丁').location], ['甜點', 'fridge']);
+  assert.deepEqual([get('冰淇淋').category, get('冰淇淋').location], ['甜點', 'freezer']);
+  assert.equal(get('香蕉').category, '水果');
+  assert.equal(get('吐司').category, '主食');
+  assert.equal(get('番茄').category, '蔬菜');
+  assert.equal(new Set(s.presets.map((p) => p.name)).size, s.presets.length);
+});
+
+test('舊資料自動補一次新食材：同名的不重複、不改，自己的品項保留', () => {
+  const old = L.initialState(id);
+  delete old.presetsVersion;
+  old.presets = old.presets.slice(0, 15).filter((p) => p.name !== '魚');
+  old.presets[0] = { ...old.presets[0], days: 9 }; // 自己改過的雞肉
+  old.presets.push({ id: 'x', name: '布丁', category: '其他', unit: '個', qty: 2, location: 'fridge', days: 3, store: 'any', keywords: [] });
+  const up = L.upgradeState(old);
+  assert.equal(up.presetsVersion, L.PRESETS_VERSION);
+  assert.equal(L.findPreset(up.presets, '雞肉').days, 9);
+  assert.equal(L.findPreset(up.presets, '布丁').qty, 2);
+  assert.equal(up.presets.filter((p) => p.name === '布丁').length, 1);
+  assert.ok(L.findPreset(up.presets, '香蕉'));
+  assert.equal(L.findPreset(up.presets, '魚'), null); // 原本就有的舊品項刪掉了，不會跑回來
+  assert.deepEqual(up.presets.slice(0, old.presets.length), old.presets); // 原本的順序不變
+});
+
+test('補過一次之後，自己刪掉的新食材不會再跑回來', () => {
+  const s = L.initialState(id);
+  s.presets = s.presets.filter((p) => p.name !== '香蕉');
+  assert.equal(L.upgradeState(s), s);
+});
+
+test('匯入備份時保留「已經補過」的記號', () => {
+  const s = L.initialState(id);
+  s.presets = s.presets.filter((p) => p.name !== '香蕉');
+  const r = L.parseBackup(JSON.parse(JSON.stringify(s)));
+  assert.ok(r.ok);
+  assert.equal(L.findPreset(r.state.presets, '香蕉'), null);
+  const oldBackup = L.parseBackup({ inventory: [], shopping: [], presets: s.presets.slice(0, 3) });
+  assert.ok(L.findPreset(oldBackup.state.presets, '香蕉')); // 舊版備份：補上新食材
+});
+
+test('看得出手機裡存的資料有沒有補過新食材', () => {
+  assert.equal(L.storedPresetsVersion(JSON.stringify({ presetsVersion: 2 })), 2);
+  assert.equal(L.storedPresetsVersion(JSON.stringify({ presets: [] })), null);
+  assert.equal(L.storedPresetsVersion('壞掉的資料'), null);
 });

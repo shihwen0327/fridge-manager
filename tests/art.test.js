@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { artKey, foodArt, ART_CATEGORIES } from '../js/art.js';
 import { DEFAULT_PRESETS, CATEGORIES } from '../js/defaults.js';
 
-test('每個常買品項都有自己的圖', () => {
-  for (const p of DEFAULT_PRESETS) assert.equal(artKey(p.name, p.category), p.name);
+test('原本的常買品項有自己的圖，新的至少有分類的圖（不是「其他」）', () => {
+  for (const p of DEFAULT_PRESETS.slice(0, 15)) assert.equal(artKey(p.name, p.category), p.name);
+  for (const p of DEFAULT_PRESETS) assert.notEqual(artKey(p.name, p.category), '分類:其他', p.name);
 });
 
 test('每個分類都有圖', () => {

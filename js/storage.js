@@ -1,13 +1,13 @@
 // 資料只存在這支手機（瀏覽器的 localStorage），另外提供匯出、匯入備份檔。
 
-import { initialState } from './logic.js';
+import { initialState, upgradeState } from './logic.js';
 
 const KEY = 'fridge-manager-v1';
 
 export function loadState() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return upgradeState(JSON.parse(raw));
   } catch (e) {
     console.error('讀取資料失敗', e);
   }
