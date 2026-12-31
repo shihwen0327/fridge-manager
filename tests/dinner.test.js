@@ -14,11 +14,16 @@ const item = (name, expiry = '2027-01-20', extra = {}) => {
 };
 const find = (list, name) => list.find((x) => x.recipe.name === name);
 
-test('菜單：120 道，編號、菜名、影片都不重複', () => {
-  assert.equal(RECIPES.length, 120);
+test('菜單：159 道，編號、菜名、影片都不重複', () => {
+  assert.equal(RECIPES.length, 159);
   for (const key of ['id', 'name', 'url']) assert.equal(new Set(RECIPES.map((r) => r[key])).size, RECIPES.length, key);
   for (const r of RECIPES) {
-    if (r.chef) {
+    if (r.source === 'TikTok') {
+      assert.match(r.url, /^https:\/\/www\.tiktok\.com\/@[\w.]+\/video\/\d{19}$/);
+      assert.ok(r.chef && r.serves >= 0, r.name);
+      continue;
+    }
+    if (r.source === 'YouTube') {
       assert.match(r.url, /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
       assert.match(r.length, /^\d+:\d\d$/);
       continue;
@@ -29,7 +34,7 @@ test('菜單：120 道，編號、菜名、影片都不重複', () => {
 });
 
 test('菜單：食材名稱都對得上常買品項（少數不在內建清單的要明列）', () => {
-  const known = new Set([...DEFAULT_PRESETS.map((p) => p.name), '白菜', '泡菜', '叉燒', '蘆筍', '木耳', '蒜苗']);
+  const known = new Set([...DEFAULT_PRESETS.map((p) => p.name), '白菜', '泡菜', '叉燒', '蘆筍', '木耳', '蒜苗', '韭菜', '冬粉']);
   for (const r of RECIPES) for (const i of r.ingredients) assert.ok(known.has(i), `${r.name}：${i}`);
 });
 
@@ -134,9 +139,10 @@ test('推薦：只有蔬菜時也有菜，但有肉時肉的菜在前面', () =>
   assert.equal(D.suggestDinner([item('高麗菜'), item('豬肉')], TODAY)[0].main, '豬肉');
 });
 
-test('找其他廚師：YouTube、抖音搜尋網址', () => {
+test('找其他廚師：YouTube、TikTok、抖音搜尋網址', () => {
   const l = D.searchLinks('番茄炒蛋');
   assert.ok(new URL(l.youtube).searchParams.get('search_query').startsWith('番茄炒蛋'));
+  assert.equal(new URL(l.tiktok).searchParams.get('q'), '番茄炒蛋');
   assert.equal(decodeURIComponent(new URL(l.douyin).pathname), '/search/番茄炒蛋');
 });
 

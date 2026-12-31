@@ -291,14 +291,14 @@ function dinnerBody(list, page) {
       : toAdd.length ? `<button type="button" class="btn btn-buy" data-dinner="buy" data-id="${r.id}">缺的加入購物清單</button>`
         : '<button type="button" class="btn btn-buy" disabled>✓ 已在購物清單</button>';
     return `<li class="card dinner">
-      <div class="dinner-head"><b>${esc(r.name)}</b><span class="muted">${r.minutes ? `${r.minutes} 分鐘` : `影片 ${r.length}`}</span></div>
-      <p class="dinner-sub">${esc(r.method)}・${r.chef ? `${esc(r.chef)}（YouTube），其他配料看影片` : `影片是 ${r.serves} 人份`}</p>
+      <div class="dinner-head"><b>${esc(r.name)}</b><span class="muted">${r.minutes ? `${r.minutes} 分鐘` : r.length ? `影片 ${r.length}` : ''}</span></div>
+      <p class="dinner-sub">${esc(r.method)}・${r.chef ? `${esc(r.chef)}（${r.source}）` : ''}${r.length ? '，其他配料看影片' : ''}${r.chef && r.serves ? '・' : ''}${r.serves ? `影片是 ${r.serves} 人份` : ''}</p>
       ${soon.length ? `<p class="dinner-soon">⏰ ${esc(soon.join('、'))}快到期</p>` : ''}
       <div class="chips"><span class="chips-label">有</span>${have.map((h) => chip(h.name, h.soon ? 'soon' : '')).join('')}</div>
       ${missing.length ? `<div class="chips"><span class="chips-label">缺</span>${missing.map((m) => chip(m, 'miss')).join('')}</div>` : ''}
       ${notes.map((n) => `<p class="dinner-note">⚠️ ${esc(n)}</p>`).join('')}
       <div class="dinner-btns"><a class="btn btn-primary" href="${esc(r.url)}" target="_blank" rel="noopener">▶ 看影片</a>${shop}</div>
-      <div class="dinner-more"><span>找其他廚師</span><a href="${esc(find.youtube)}" target="_blank" rel="noopener">YouTube</a><a href="${esc(find.douyin)}" target="_blank" rel="noopener">抖音</a></div></li>`;
+      <div class="dinner-more"><span>找其他廚師</span><a href="${esc(find.youtube)}" target="_blank" rel="noopener">YouTube</a><a href="${esc(find.tiktok)}" target="_blank" rel="noopener">TikTok</a><a href="${esc(find.douyin)}" target="_blank" rel="noopener">抖音</a></div></li>`;
   }).join('');
   const more = list.length > D.PICK
     ? `<button type="button" class="btn btn-wide" data-dinner="next">🔄 換 ${D.PICK} 道</button>` : '';
