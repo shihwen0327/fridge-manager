@@ -14,23 +14,28 @@ const item = (name, expiry = '2027-01-20', extra = {}) => {
 };
 const find = (list, name) => list.find((x) => x.recipe.name === name);
 
-test('菜單：80 道，編號、菜名、影片都不重複，20 分鐘內', () => {
-  assert.equal(RECIPES.length, 80);
-  for (const key of ['id', 'name', 'url']) assert.equal(new Set(RECIPES.map((r) => r[key])).size, 80, key);
+test('菜單：120 道，編號、菜名、影片都不重複', () => {
+  assert.equal(RECIPES.length, 120);
+  for (const key of ['id', 'name', 'url']) assert.equal(new Set(RECIPES.map((r) => r[key])).size, RECIPES.length, key);
   for (const r of RECIPES) {
+    if (r.chef) {
+      assert.match(r.url, /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+      assert.match(r.length, /^\d+:\d\d$/);
+      continue;
+    }
     assert.match(r.url, /^https:\/\/delishkitchen\.tv\/recipes\/\d{18}$/);
     assert.ok(r.minutes >= 5 && r.minutes <= 20 && r.serves >= 1, r.name);
   }
 });
 
 test('菜單：食材名稱都對得上常買品項（少數不在內建清單的要明列）', () => {
-  const known = new Set([...DEFAULT_PRESETS.map((p) => p.name), '白菜', '泡菜', '叉燒', '蘆筍', '木耳']);
+  const known = new Set([...DEFAULT_PRESETS.map((p) => p.name), '白菜', '泡菜', '叉燒', '蘆筍', '木耳', '蒜苗']);
   for (const r of RECIPES) for (const i of r.ingredients) assert.ok(known.has(i), `${r.name}：${i}`);
 });
 
 test('推薦：沒有主角、冰箱空的，都不推薦', () => {
   assert.deepEqual(D.suggestDinner([], TODAY), []);
-  assert.deepEqual(D.suggestDinner([item('高麗菜'), item('洋蔥')], TODAY), []);
+  assert.deepEqual(D.suggestDinner([item('青椒'), item('洋蔥')], TODAY), []);
 });
 
 test('推薦：過期和用完的食材不算', () => {
@@ -38,12 +43,44 @@ test('推薦：過期和用完的食材不算', () => {
   assert.ok(D.suggestDinner([item('豬肉', TODAY)], TODAY).length > 0, '今天到期還可以用');
 });
 
-test('推薦：快到期的優先，再來是缺的少', () => {
-  const list = D.suggestDinner([item('雞肉'), item('豬肉', '2027-01-01'), item('高麗菜', '2027-01-02')], TODAY);
-  assert.deepEqual(list[0].soon, ['豬肉', '高麗菜']);
+const freezer = ['豬肉', '雞肉', '牛肉', '魚', '蝦', '絞肉'].map((n) => [n, '2027-01-28']);
+const side = [['高麗菜', '2027-01-08'], ['洋蔥', '2027-01-12'], ['雞蛋', '2027-01-10'], ['冷凍烏龍麵', '2027-01-28']];
+const stock = (list) => list.map(([name, d]) => item(name, d));
+
+test('推薦：每一次 3 道的主角和煮法都不同（食材夠多時，前 3 組）', () => {
+  const list = D.suggestDinner(stock([...freezer, ...side]), TODAY);
+  for (const page of [0, 1, 2]) {
+    const { picks } = D.dinnerPage(list, page);
+    assert.equal(new Set(picks.map((x) => x.main)).size, 3, `第 ${page + 1} 組主角`);
+    assert.equal(new Set(picks.map((x) => x.recipe.method)).size, 3, `第 ${page + 1} 組煮法`);
+  }
+});
+
+test('推薦：快到期不影響順序，只標示', () => {
+  const names = (l) => D.suggestDinner(stock(l), TODAY).map((x) => x.recipe.name);
+  const urgent = [['豬肉', '2027-01-01'], ...freezer.slice(1), ...side];
+  assert.deepEqual(names(urgent), names([...freezer, ...side]));
+  assert.ok(D.suggestDinner(stock(urgent), TODAY).some((x) => x.soon.includes('豬肉')));
+});
+
+test('推薦：第一道不缺主要食材；不會為了換花樣推缺一堆的菜', () => {
+  const list = D.suggestDinner(stock([['豬肉', '2027-01-28'], ['高麗菜', '2027-01-08'], ['雞蛋', '2027-01-10']]), TODAY);
   assert.deepEqual(list[0].missing, []);
-  const firstChicken = list.findIndex((x) => x.recipe.ingredients[0] === '雞肉' && !x.soon.length);
-  assert.ok(list.slice(firstChicken).every((x) => !x.soon.length));
+  assert.ok(D.dinnerPage(list, 0).picks.every((x) => x.missing.length <= 2));
+});
+
+test('推薦：同一天順序固定；連續幾天第一組會換；換了也不推缺主要食材的菜', () => {
+  const items = stock([...freezer, ...side]);
+  const top = (day) => D.dinnerPage(D.suggestDinner(items, day), 0).picks;
+  assert.deepEqual(top(TODAY), top(TODAY));
+  const days = ['2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04'];
+  assert.ok(new Set(days.map((d) => top(d).map((x) => x.recipe.id).join())).size >= 4);
+  for (const d of days) for (const x of top(d)) assert.ok(x.missing.length <= 1, `${d} ${x.recipe.name}`);
+});
+
+test('推薦：每道菜只出現一次', () => {
+  const list = D.suggestDinner(stock([...freezer, ...side]), TODAY);
+  assert.equal(new Set(list.map((x) => x.recipe.id)).size, list.length);
 });
 
 test('推薦：列出缺的；米不算缺', () => {
@@ -90,6 +127,17 @@ test('推薦：每種內建食材只會被當成自己（可互換的除外）',
       assert.equal(hit, p.name === name || (swaps[p.name] || []).includes(name), `${p.name} → ${name}`);
     }
   }
+});
+
+test('推薦：只有蔬菜時也有菜，但有肉時肉的菜在前面', () => {
+  assert.equal(D.suggestDinner([item('高麗菜')], TODAY)[0].recipe.ingredients[0], '高麗菜');
+  assert.equal(D.suggestDinner([item('高麗菜'), item('豬肉')], TODAY)[0].main, '豬肉');
+});
+
+test('找其他廚師：YouTube、抖音搜尋網址', () => {
+  const l = D.searchLinks('番茄炒蛋');
+  assert.ok(new URL(l.youtube).searchParams.get('search_query').startsWith('番茄炒蛋'));
+  assert.equal(decodeURIComponent(new URL(l.douyin).pathname), '/search/番茄炒蛋');
 });
 
 test('換 3 道：依序換，到最後從頭開始', () => {

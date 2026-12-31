@@ -280,23 +280,25 @@ function renderFridge() {
 
 function dinnerBody(list, page) {
   if (!list.length) {
-    return '<p class="empty">冰箱裡沒有能當主角的食材。<br>肉、魚、蝦、蛋、豆腐、納豆、香腸、培根，有一樣沒過期的就能推薦。</p>';
+    return '<p class="empty">冰箱裡沒有能當主角的食材。<br>肉、魚、蝦、蛋、豆腐、納豆、香腸、培根、高麗菜、馬鈴薯、茄子，有一樣沒過期的就能推薦。</p>';
   }
   const { start, picks } = D.dinnerPage(list, page);
   const chip = (name, cls) => `<span class="chip ${cls}">${esc(name)}</span>`;
   const cards = picks.map(({ recipe: r, have, missing, notes, soon }) => {
     const toAdd = D.notOnList(state.shopping, missing);
+    const find = D.searchLinks(r.name);
     const shop = !missing.length ? ''
       : toAdd.length ? `<button type="button" class="btn btn-buy" data-dinner="buy" data-id="${r.id}">缺的加入購物清單</button>`
         : '<button type="button" class="btn btn-buy" disabled>✓ 已在購物清單</button>';
     return `<li class="card dinner">
-      <div class="dinner-head"><b>${esc(r.name)}</b><span class="muted">${r.minutes} 分鐘</span></div>
-      <p class="dinner-sub">${esc(r.method)}・影片是 ${r.serves} 人份</p>
-      ${soon.length ? `<p class="dinner-soon">⏰ 用掉快到期的${esc(soon.join('、'))}</p>` : ''}
+      <div class="dinner-head"><b>${esc(r.name)}</b><span class="muted">${r.minutes ? `${r.minutes} 分鐘` : `影片 ${r.length}`}</span></div>
+      <p class="dinner-sub">${esc(r.method)}・${r.chef ? `${esc(r.chef)}（YouTube），其他配料看影片` : `影片是 ${r.serves} 人份`}</p>
+      ${soon.length ? `<p class="dinner-soon">⏰ ${esc(soon.join('、'))}快到期</p>` : ''}
       <div class="chips"><span class="chips-label">有</span>${have.map((h) => chip(h.name, h.soon ? 'soon' : '')).join('')}</div>
       ${missing.length ? `<div class="chips"><span class="chips-label">缺</span>${missing.map((m) => chip(m, 'miss')).join('')}</div>` : ''}
       ${notes.map((n) => `<p class="dinner-note">⚠️ ${esc(n)}</p>`).join('')}
-      <div class="dinner-btns"><a class="btn btn-primary" href="${esc(r.url)}" target="_blank" rel="noopener">▶ 看影片</a>${shop}</div></li>`;
+      <div class="dinner-btns"><a class="btn btn-primary" href="${esc(r.url)}" target="_blank" rel="noopener">▶ 看影片</a>${shop}</div>
+      <div class="dinner-more"><span>找其他廚師</span><a href="${esc(find.youtube)}" target="_blank" rel="noopener">YouTube</a><a href="${esc(find.douyin)}" target="_blank" rel="noopener">抖音</a></div></li>`;
   }).join('');
   const more = list.length > D.PICK
     ? `<button type="button" class="btn btn-wide" data-dinner="next">🔄 換 ${D.PICK} 道</button>` : '';
