@@ -94,11 +94,12 @@ function dailyShift(id, today) {
 
 const minutesOf = (x) => x.recipe.minutes || DEFAULT_MINUTES;
 
-/** 用菜名找其他廚師的影片（YouTube、抖音的搜尋頁）。 */
+/** 用菜名找其他廚師的影片（YouTube、TikTok、抖音的搜尋頁）。 */
 export function searchLinks(name) {
   const q = encodeURIComponent(name);
   return {
     youtube: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${name} 做法`)}`,
+    tiktok: `https://www.tiktok.com/search?q=${q}`,
     douyin: `https://www.douyin.com/search/${q}`,
   };
 }
