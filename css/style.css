@@ -539,3 +539,22 @@ textarea:focus { outline: 2px solid var(--tint); }
   .zone-fridge.open .door-panel, .zone-room.open .slide-door { visibility: hidden; }
   .scene { transition: opacity var(--dur) var(--ease); }
 }
+
+/* 今晚煮什麼 */
+.btn-dinner { margin: 4px 0 10px; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.dinner { padding: 14px 16px 16px; }
+.dinner p { margin: 0; }
+.dinner-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.dinner-head b { font-size: 20px; font-weight: 600; }
+.dinner-head .muted { flex: none; }
+.dinner .dinner-sub { color: var(--muted); font-size: 13px; margin: 2px 0 8px; }
+.dinner .dinner-soon { color: var(--orange); font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+.dinner .dinner-note { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.chips-label { font-size: 13px; color: var(--muted); width: 18px; }
+.chip { font-size: 15px; padding: 4px 12px; border-radius: var(--r-ctl); background: var(--fill); }
+.chip.soon { background: var(--orange-bg); color: var(--orange); font-weight: 600; }
+.chip.miss { background: none; box-shadow: inset 0 0 0 1px var(--muted); color: var(--muted); }
+.dinner-btns { display: flex; gap: 10px; margin-top: 14px; }
+.dinner-btns .btn { flex: 1; padding: 0 12px; font-size: 16px; }
