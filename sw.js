@@ -1,7 +1,7 @@
 // 離線功能：先用手機裡存好的檔案馬上打開，同時在背景抓新版，下次打開就是新版。
 // 修改這裡的檔案清單或程式時，記得把 CACHE 的版本號加 1。
 
-const CACHE = 'fridge-manager-v22';
+const CACHE = 'fridge-manager-v23';
 // 認字程式（拍收據用）另外存：第一次用才下載，App 更新也不刪（檔案路徑有版本號，內容不會變）
 const OCR_CACHE = 'fridge-ocr-v1';
 const OCR_PATH = '/vendor/';
@@ -11,6 +11,8 @@ const FILES = [
   './css/style.css',
   './js/app.js',
   './js/logic.js',
+  './js/dinner.js',
+  './js/recipes.js',
   './js/date.js',
   './js/defaults.js',
   './js/storage.js',

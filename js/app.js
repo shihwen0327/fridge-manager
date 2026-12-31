@@ -4,6 +4,7 @@ import { todayJST, addDays, shortDate, isValidDate, daysBetween } from './date.j
 import { LOCATIONS, STORES, CATEGORIES, FALLBACK, BACKUP_REMIND_DAYS, DEFAULT_KEYWORDS } from './defaults.js';
 import * as L from './logic.js';
 import { loadState, saveState, askPersist, exportBackup, readBackupFile } from './storage.js';
+import * as D from './dinner.js';
 import * as UI from './ui.js';
 import { pushSign } from './motion.js';
 import { foodArt } from './art.js';
@@ -268,10 +269,58 @@ function renderFridge() {
   return `<header class="top"><h1>冰箱</h1>
       <button type="button" class="icon-btn" data-action="settings" aria-label="設定與備份"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>
     ${backupBanner()}
+    <button type="button" class="btn btn-wide btn-primary btn-dinner" data-action="dinner">🍳 今晚煮什麼</button>
     ${seg('mode', [{ id: 'scene', label: '🧊 冰箱' }, { id: 'cabinet', label: '🗄️ 儲物櫃' }, { id: 'list', label: '📋 清單' }], fridgeMode).replace('class="seg"', 'class="seg seg-mode"')}
     <div class="fridge-body">${fridgeMode === 'scene' ? renderScene() : fridgeMode === 'cabinet' ? renderCabinet() : `
     ${seg('filter', filters, filter).replace('class="seg"', 'class="seg seg-filter"')}
     <ul class="list">${list}</ul>`}</div>`;
+}
+
+/* ---------- 今晚煮什麼：依現有食材挑 3 道 ---------- */
+
+function dinnerBody(list, page) {
+  if (!list.length) {
+    return '<p class="empty">冰箱裡沒有能當主角的食材。<br>肉、魚、蝦、蛋、豆腐、納豆、香腸、培根，有一樣沒過期的就能推薦。</p>';
+  }
+  const { start, picks } = D.dinnerPage(list, page);
+  const chip = (name, cls) => `<span class="chip ${cls}">${esc(name)}</span>`;
+  const cards = picks.map(({ recipe: r, have, missing, notes, soon }) => {
+    const toAdd = D.notOnList(state.shopping, missing);
+    const shop = !missing.length ? ''
+      : toAdd.length ? `<button type="button" class="btn btn-buy" data-dinner="buy" data-id="${r.id}">缺的加入購物清單</button>`
+        : '<button type="button" class="btn btn-buy" disabled>✓ 已在購物清單</button>';
+    return `<li class="card dinner">
+      <div class="dinner-head"><b>${esc(r.name)}</b><span class="muted">${r.minutes} 分鐘</span></div>
+      <p class="dinner-sub">${esc(r.method)}・影片是 ${r.serves} 人份</p>
+      ${soon.length ? `<p class="dinner-soon">⏰ 用掉快到期的${esc(soon.join('、'))}</p>` : ''}
+      <div class="chips"><span class="chips-label">有</span>${have.map((h) => chip(h.name, h.soon ? 'soon' : '')).join('')}</div>
+      ${missing.length ? `<div class="chips"><span class="chips-label">缺</span>${missing.map((m) => chip(m, 'miss')).join('')}</div>` : ''}
+      ${notes.map((n) => `<p class="dinner-note">⚠️ ${esc(n)}</p>`).join('')}
+      <div class="dinner-btns"><a class="btn btn-primary" href="${esc(r.url)}" target="_blank" rel="noopener">▶ 看影片</a>${shop}</div></li>`;
+  }).join('');
+  const more = list.length > D.PICK
+    ? `<button type="button" class="btn btn-wide" data-dinner="next">🔄 換 ${D.PICK} 道</button>` : '';
+  return `<ul class="list">${cards}</ul>${more}
+    <p class="note">第 ${start + 1}～${start + picks.length} 道，共 ${list.length} 道，越前面越適合。米和調味料當作家裡都有；看影片要連網路。</p>`;
+}
+
+function openDinner() {
+  if (zoomZone) return;
+  const list = D.suggestDinner(state.inventory, today());
+  let page = 0;
+  const redraw = (toTop) => {
+    $('.sheet-body', $('#sheet')).innerHTML = dinnerBody(list, page);
+    if (toTop) $('.sheet-panel', $('#sheet')).scrollTop = 0;
+  };
+  openSheet('今晚煮什麼', dinnerBody(list, page), (e) => {
+    const b = e.target.closest('[data-dinner]');
+    if (!b) return;
+    if (b.dataset.dinner === 'next') { page += 1; redraw(true); return; }
+    const pick = list.find((x) => x.recipe.id === Number(b.dataset.id));
+    const names = D.notOnList(state.shopping, pick.missing);
+    commit(D.addMissing(state, names), `已加入購物清單：${names.join('、')}`);
+    redraw(false);
+  });
 }
 
 /* ---------- 冰箱動畫：上冷藏（開門）、下冷凍（拉抽屜）、旁邊常溫籃子 ---------- */
@@ -1121,6 +1170,7 @@ function onMainClick(e) {
     case 'toggle-zone': return toggleZone(a.dataset.zone);
     case 'used': return finishItem(id, 'used');
     case 'discard': return finishItem(id, 'discarded');
+    case 'dinner': return openDinner();
     case 'quick-add': return quickAdd(state.presets.find((p) => p.id === id));
     case 'manual-add': return openItemEditor(null);
     case 'receipt': return openReceipt('');
