@@ -1,10 +1,12 @@
 // 畫面與按鈕動作。資料規則都在 logic.js。
 
 import { todayJST, addDays, shortDate, isValidDate, daysBetween } from './date.js';
-import { LOCATIONS, STORES, CATEGORIES, FALLBACK, BACKUP_REMIND_DAYS, DEFAULT_KEYWORDS } from './defaults.js';
+import { LOCATIONS, STORES, CATEGORIES, FALLBACK, BACKUP_REMIND_DAYS, DEFAULT_KEYWORDS, SUPPLY_CATEGORY } from './defaults.js';
 import * as L from './logic.js';
 import { loadState, saveState, askPersist, exportBackup, readBackupFile } from './storage.js';
 import * as D from './dinner.js';
+import * as S from './supplies.js';
+import * as P from './prices.js';
 import * as UI from './ui.js';
 import { pushSign } from './motion.js';
 import { foodArt } from './art.js';
@@ -14,6 +16,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const today = () => todayJST();
 const locLabel = (id) => (LOCATIONS.find((l) => l.id === id) || {}).label || '';
 const storeLabel = (id) => (STORES.find((s) => s.id === id) || {}).label || '';
+const priceStoreLabel = (id) => (P.PRICE_STORES.find((s) => s.id === id) || {}).label || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let state = loadState();
@@ -35,7 +38,7 @@ async function offlineStatus() {
   if (!('serviceWorker' in navigator)) return '❌ 這個瀏覽器不支援';
   const reg = await navigator.serviceWorker.getRegistration();
   if (!reg || !reg.active) return '⏳ 準備中…請連著網路，關掉 App 再打開一次';
-  const keys = await caches.keys();
+  const keys = (await caches.keys()).filter((k) => k.startsWith('fridge-manager-v')); // 別的 App 的不算
   const files = keys.length ? (await (await caches.open(keys[keys.length - 1])).keys()).length : 0;
   return files >= 10 ? '✅ 已準備好，沒網路也能打開' : `⏳ 檔案還沒存好（${files} 個），請連著網路再打開一次`;
 }
@@ -213,7 +216,7 @@ function handleFormClick(e, draft, onChange) {
   if (st) {
     const name = st.dataset.step;
     const input = $(`input[name="${name}"]`, $('#sheet'));
-    const v = Math.max(name === 'days' ? 0 : 1, (Number(input.value) || 0) + Number(st.dataset.delta));
+    const v = Math.max(['days', 'spare'].includes(name) ? 0 : 1, (Number(input.value) || 0) + Number(st.dataset.delta));
     input.value = v;
     draft[name] = v;
     onChange && onChange(name);
@@ -238,7 +241,7 @@ function daysText(expiry) {
 }
 
 function backupBanner() {
-  if (!L.inStock(state.inventory).length) return '';
+  if (!L.inStock(state.inventory).length && !state.supplies.some(S.isTracked) && !state.prices.length) return '';
   const days = state.lastBackup ? daysBetween(state.lastBackup, today()) : null;
   if (days !== null && days < BACKUP_REMIND_DAYS) return '';
   const msg = days === null ? '還沒有備份過資料' : `已經 ${days} 天沒備份`;
@@ -539,30 +542,255 @@ function renderAdd() {
 
 /* ================= 購物清單頁 ================= */
 
+/** 名字屬於哪個分類（決定用哪張圖）：常買品項先，再來是日用品。 */
+const categoryOf = (name) => (L.findPreset(state.presets, name) || {}).category || (S.findSupply(state, name) ? SUPPLY_CATEGORY : '');
+
+/** 購物清單上的比價小標：兩家都有紀錄才說哪家便宜，不然顯示底價。 */
+function priceBadge(name) {
+  const sum = P.summarize(state.prices, name);
+  if (!sum) return '';
+  const text = sum.winner
+    ? `${priceStoreLabel(sum.winner.store)}便宜 ${sum.winner.percent}%（${P.unitPriceText(sum.winner.price)}）`
+    : `底價 ${P.unitPriceText(sum.floor)}（${priceStoreLabel(sum.floor.store)}）`;
+  return `<span class="badge price">💰 ${text}</span>`;
+}
+
 function renderShop() {
   const have = L.stockNames(state.inventory);
-  const unitOf = (name) => (L.findPreset(state.presets, name) || {}).unit || '';
-  const catOf = (name) => (L.findPreset(state.presets, name) || {}).category || '';
+  for (const s of state.supplies) if (s.spare) have.add(s.name);
+  const unitOf = (name) => (L.findPreset(state.presets, name) || S.findSupply(state, name) || {}).unit || '';
   const open = L.unboughtShopping(state.shopping);
   const groups = STORES.map((st) => {
     const rows = open.filter((s) => s.store === st.id);
     if (!rows.length) return '';
     return `<section><h2 class="group">${st.label}</h2><ul class="list">${rows.map((s) => `<li class="row" data-key="${s.id}">
       <button type="button" class="check" data-action="buy" data-id="${s.id}" aria-label="已買 ${esc(s.name)}"></button>
-      ${foodArt(s.name, catOf(s.name), 'art art-row')}<div class="row-text"><b>${esc(s.name)} <span class="muted">${esc(s.qty)}${esc(unitOf(s.name))}</span></b>
-        ${have.has(s.name) ? '<span class="badge">🏠 家裡還有</span>' : ''}</div>
+      ${foodArt(s.name, categoryOf(s.name), 'art art-row')}<div class="row-text"><b>${esc(s.name)} <span class="muted">${esc(s.qty)}${esc(unitOf(s.name))}</span></b>
+        ${have.has(s.name) ? '<span class="badge">🏠 家裡還有</span>' : ''}${priceBadge(s.name)}</div>
       <button type="button" class="icon-btn" data-action="del-shop" data-id="${s.id}" aria-label="從清單刪除">✕</button>
       </li>`).join('')}</ul></section>`;
   }).join('');
   const bought = state.shopping.filter((s) => s.bought);
   const boughtHtml = bought.length ? `<section><h2 class="group">已買（${bought.length}）</h2>
     <ul class="list">${bought.map((s) => `<li class="row done" data-key="${s.id}"><span class="check checked">✓</span>
-      ${foodArt(s.name, catOf(s.name), 'art art-row')}<div class="row-text"><b>${esc(s.name)}</b></div></li>`).join('')}</ul>
+      ${foodArt(s.name, categoryOf(s.name), 'art art-row')}<div class="row-text"><b>${esc(s.name)}</b></div></li>`).join('')}</ul>
     <button type="button" class="btn btn-wide" data-action="clear-bought">清除已買</button></section>` : '';
   return `<header class="top"><h1>購物清單</h1>
       <button type="button" class="text-btn" data-action="shop-new">＋ 新增</button></header>
+    <button type="button" class="btn btn-wide" data-action="prices">📒 底價本</button>
     ${groups || (bought.length ? '' : '<p class="empty">購物清單是空的。<br>按「用完」時可以順便加進來。</p>')}
     ${boughtHtml}`;
+}
+
+/* ================= 日用品頁 ================= */
+
+const onShopping = (name) => L.unboughtShopping(state.shopping).some((x) => x.name === name);
+
+function supplyText(s, st) {
+  const spare = s.spare ? `・備用 ${s.spare}${esc(s.unit)}` : '';
+  if (st.used === null) return s.spare ? `還沒開封${spare}` : s.out ? '用完了，等買新的' : '沒有在用';
+  const used = st.used ? `用了 ${st.used} 天` : '今天開封';
+  if (st.left < 0) return `${used}，比平常多用 ${-st.left} 天${spare}`;
+  return `${used}・${st.left === 0 ? '差不多今天用完' : `大約剩 ${st.left} 天（${shortDate(st.endsOn)}）`}${spare}`;
+}
+
+function renderSupply() {
+  const { tracked, rest } = S.groupSupplies(state.supplies, today());
+  const cards = tracked.map((s) => {
+    const st = S.supplyStatus(s, today());
+    const listed = onShopping(s.name);
+    const percent = st.left === null ? 0 : Math.max(3, Math.min(100, Math.round((st.left / st.days) * 100)));
+    return `<li class="card supply ${st.low ? 'soon' : ''}" data-key="${s.id}">
+      <button type="button" class="supply-main" data-action="supply-edit" data-id="${s.id}" aria-label="修改 ${esc(s.name)}">
+        ${foodArt(s.name, SUPPLY_CATEGORY, 'art art-card')}
+        <span class="card-text"><span class="card-title">${st.low ? '<span class="dot soon"></span>' : ''}${esc(s.name)}</span>
+        <span class="card-days">${supplyText(s, st)}</span></span></button>
+      ${st.left === null ? '' : `<span class="supply-bar" aria-hidden="true"><i style="width:${percent}%"></i></span>`}
+      <div class="card-btns">
+        ${st.used === null ? `<button type="button" class="btn btn-primary" data-action="supply-open" data-id="${s.id}">今天開封</button>`
+    : `<button type="button" class="btn btn-primary" data-action="supply-done" data-id="${s.id}">用完了</button>`}
+        ${listed ? '<button type="button" class="btn" disabled>✓ 已在清單</button>'
+    : `<button type="button" class="btn" data-action="supply-buy" data-id="${s.id}">加購物清單</button>`}
+      </div></li>`;
+  }).join('');
+  const start = rest.map((s) => `<button type="button" class="big" data-action="supply-start" data-id="${s.id}">
+      ${foodArt(s.name, SUPPLY_CATEGORY, 'art art-big')}<span class="big-name">${esc(s.name)}</span></button>`).join('');
+  return `<header class="top"><h1>日用品</h1>
+      <button type="button" class="text-btn" data-action="supply-new">＋ 新增</button></header>
+    ${cards ? `<ul class="list">${cards}</ul>
+    <p class="note">用完一次之後，會改用你自己的紀錄來估剩幾天。點名字可以修改。</p>` : ''}
+    ${start ? `<section><h2 class="group">${cards ? '還沒開始記的' : '點正在用的，開始記'}</h2><div class="grid">${start}</div></section>` : ''}
+    ${!cards && !start ? '<p class="empty">還沒有日用品。<br>按「＋ 新增」加一樣。</p>' : ''}`;
+}
+
+/** 開始記：選什麼時候開的（不用很準，用完一次就會校正）。 */
+function openSupplyStart(id) {
+  const s = state.supplies.find((x) => x.id === id);
+  if (!s) return;
+  const t = today();
+  const choices = [[0, '今天剛開'], [7, '大約 1 週前'], [14, '大約 2 週前'], [30, '大約 1 個月前']];
+  const begin = (date) => {
+    closeSheet();
+    commit(S.openSupply(state, id, date), `開始記：${s.name}`);
+  };
+  openSheet(`${s.name}：什麼時候開的？`, `
+    <div class="start-grid">${choices.map(([d, text]) => `<button type="button" class="btn" data-ago="${d}">${text}</button>`).join('')}</div>
+    <p class="note">大概就好，用完一次之後就會照你的紀錄估。</p>
+    ${field('或是選日期', `<input type="date" name="opened" value="${t}" max="${t}">`)}
+    <button type="button" class="btn btn-wide btn-primary" data-save>用這個日期</button>
+    <button type="button" class="btn btn-wide" data-more>修改名稱和天數、刪除</button>`, (e) => {
+    const b = e.target.closest('[data-ago]');
+    if (b) return begin(addDays(t, -Number(b.dataset.ago)));
+    if (e.target.closest('[data-more]')) return openSupplyEditor(id);
+    if (!e.target.closest('[data-save]')) return;
+    const v = $('input[name="opened"]', $('#sheet')).value;
+    if (!isValidDate(v) || v > t) return alert('請選今天或以前的日期');
+    begin(v);
+  });
+}
+
+async function supplyDone(id) {
+  const s = state.supplies.find((x) => x.id === id);
+  if (!s || finishing.has(id)) return;
+  finishing.add(id);
+  try {
+    const used = s.openedOn ? daysBetween(s.openedOn, today()) : 0;
+    const openNew = s.spare > 0
+      || await confirmDialog(`${s.name} 用完了${used > 0 ? `（用了 ${used} 天）` : ''}。\n家裡還有備用的嗎？`, '有，開新的', '沒有，要買');
+    let next = S.finishSupply(state, id, today(), openNew);
+    if (!openNew) next = L.addShopping(next, { name: s.name, qty: 1, store: s.store });
+    commit(next, openNew ? `${s.name}：今天開新的${s.spare ? `，備用剩 ${s.spare - 1}${s.unit}` : ''}` : `${s.name} 用完了，已放進購物清單`);
+  } finally {
+    finishing.delete(id);
+  }
+}
+
+function openSupplyEditor(id) {
+  const orig = id ? state.supplies.find((s) => s.id === id) : null;
+  if (id && !orig) return;
+  const t = today();
+  const draft = orig ? { ...orig } : { name: '', unit: '個', days: 60, store: 'any', keywords: [], openedOn: null, spare: 0 };
+  draft.openedOn = draft.openedOn || '';
+  const history = orig ? [...orig.history].reverse() : [];
+  const cycle = orig && S.cycleDays(orig);
+  const body = `
+    ${field('品名', `<input type="text" name="name" value="${esc(draft.name)}" placeholder="例如：柔軟精" autocomplete="off">`)}
+    ${field('開封日 <span class="muted">（還沒開就留空白）</span>', `<input type="date" name="openedOn" value="${draft.openedOn}" max="${t}">`)}
+    ${field('家裡還有幾個備用', stepper('spare', draft.spare, `<input type="text" name="unit" class="unit" value="${esc(draft.unit)}" aria-label="單位">`))}
+    ${cycle && cycle.measured ? `<p class="note">照你最近的紀錄，一${esc(draft.unit)}大約用 <b>${cycle.days} 天</b>。</p>`
+    : field('一個大約用幾天 <span class="muted">（用完一次後改用實際紀錄）</span>', stepper('days', draft.days, '<span class="unit-text">天</span>'))}
+    ${field('常買店家', seg('store', STORES, draft.store))}
+    ${field('收據上的叫法', `<input type="text" name="keywordsText" value="${esc(draft.keywords.join('、'))}" placeholder="例如：シャンプー" autocomplete="off">
+      <p class="note">用「、」隔開。收據上有這些字，就會算成買了備用。</p>`)}
+    ${history.length ? field('以前的紀錄', `<ul class="history">${history.map((h) => `<li><span>${shortDate(h.openedOn)} 開封，${shortDate(h.endedOn)} 用完</span><b>${daysBetween(h.openedOn, h.endedOn)} 天</b></li>`).join('')}</ul>`) : ''}
+    <button type="button" class="btn btn-wide btn-primary" data-save>儲存</button>
+    ${orig ? '<button type="button" class="btn btn-wide btn-danger-text" data-delete>刪除這樣日用品</button>' : ''}`;
+  openSheet(orig ? `修改：${orig.name}` : '新增日用品', body, async (e) => {
+    if (handleFormClick(e, draft)) return;
+    if (e.target.closest('[data-delete]')) {
+      if (!(await confirmDialog(`要刪除「${orig.name}」和它的使用紀錄嗎？`, '刪除', '取消', true))) return;
+      closeSheet();
+      return commit(S.deleteSupply(state, id), `已刪除：${orig.name}`);
+    }
+    if (!e.target.closest('[data-save]')) return;
+    const name = (draft.name || '').trim();
+    if (!name) return alert('請輸入品名');
+    if (state.supplies.some((s) => s.name === name && s.id !== id)) return alert('已經有同名的日用品');
+    if (L.findPreset(state.presets, name)) return alert('常買品項已經有這個名字，請換一個名字');
+    if (draft.openedOn && (!isValidDate(draft.openedOn) || draft.openedOn > t)) return alert('開封日請選今天或以前');
+    const { keywordsText, ...rest } = draft;
+    const saved = { ...rest, name, unit: (draft.unit || '').trim() || '個', openedOn: draft.openedOn || null,
+      days: Math.max(1, Math.round(Number(draft.days) || 60)), spare: Math.max(0, Math.round(Number(draft.spare) || 0)) };
+    if (saved.openedOn) saved.out = false;
+    if (typeof keywordsText === 'string') saved.keywords = keywordsText.split(/[、,，]+/).map((w) => w.trim()).filter(Boolean);
+    closeSheet();
+    commit(S.saveSupply(state, saved, L.newId), `已儲存：${name}`);
+  }, (e) => handleFormInput(e, draft));
+}
+
+/* ================= 底價本 ================= */
+
+const taxNote = (p) => (p.tax === 'ex' ? '未稅' : '含稅');
+const sizeText = (p) => (p.amount ? `${p.amount}${p.unit === 'pc' ? '個' : p.unit}` : '');
+
+function openPrices() {
+  const book = P.priceBook(state.prices);
+  const cards = book.map((b) => `<button type="button" class="card price-card" data-name="${esc(b.name)}">
+      <span class="price-head"><b>${esc(b.name)}</b>${b.winner ? `<span class="badge price">${priceStoreLabel(b.winner.store)}便宜 ${b.winner.percent}%</span>` : ''}</span>
+      ${b.latest.map((p) => `<span class="price-line"><span>${priceStoreLabel(p.store)} <span class="muted">${shortDate(p.date)}</span></span><b>${P.unitPriceText(p)}</b></span>`).join('')}
+      <span class="price-line"><span class="muted">底價・${priceStoreLabel(b.floor.store)} ${shortDate(b.floor.date)}</span><b>${P.unitPriceText(b.floor)}</b></span>
+    </button>`).join('');
+  openSheet('底價本', `
+    <button type="button" class="btn btn-wide btn-primary" data-price-new>🔍 比價／記一筆</button>
+    ${cards ? `<p class="note">都換算成含稅單價。上面是每家店最近一次，最下面是最便宜的一次。</p><div class="list">${cards}</div>`
+    : '<p class="empty">還沒有價格。<br>從收據加入冰箱時，會自動把價格記到這裡。</p>'}`, (e) => {
+    if (e.target.closest('[data-price-new]')) return openPriceEditor('');
+    const c = e.target.closest('[data-name]');
+    if (c) openPriceDetail(c.dataset.name);
+  });
+}
+
+function openPriceDetail(name) {
+  const sum = P.summarize(state.prices, name);
+  if (!sum) return openPrices();
+  const rows = sum.all.map((p) => `<li class="row"><div class="row-text">
+      <b>${P.unitPriceText(p)}${p.id === sum.floor.id ? ' 👑' : ''}</b>
+      <span class="muted">${priceStoreLabel(p.store)}・${shortDate(p.date)}・¥${p.price.toLocaleString('en-US')}（${taxNote(p)}）${p.amount ? `・${sizeText(p)}` : ''}</span>
+      ${p.label ? `<span class="item-label">${esc(p.label)}</span>` : ''}</div>
+      <button type="button" class="icon-btn" data-price-del="${p.id}" aria-label="刪除這筆">✕</button></li>`).join('');
+  openSheet(name, `<p class="note">👑 是底價。單位不同的（例如一筆是 100g、一筆沒寫容量）不會互相比。</p>
+    <ul class="list">${rows}</ul>
+    <button type="button" class="btn btn-wide btn-primary" data-price-new>🔍 比價／記一筆</button>
+    <button type="button" class="btn btn-wide" data-price-back>← 回底價本</button>`, (e) => {
+    if (e.target.closest('[data-price-new]')) return openPriceEditor(name);
+    if (e.target.closest('[data-price-back]')) return openPrices();
+    const d = e.target.closest('[data-price-del]');
+    if (!d) return;
+    commit(P.removePrice(state, d.dataset.priceDel), `已刪除一筆 ${name} 的價格`);
+    openPriceDetail(name);
+  });
+}
+
+/** 在店裡看到價格：輸入就馬上跟底價比，要的話再記下來。 */
+function openPriceEditor(name) {
+  const last = name ? P.summarize(state.prices, name) : null;
+  const draft = { name, price: '', amount: '', unit: last && last.basis !== 'pack' ? last.basis : 'g', store: 'trial', tax: 'in' };
+  const names = [...new Set([...state.presets, ...state.supplies, ...state.prices].map((x) => x.name))];
+  const entry = () => {
+    const n = (draft.name || '').trim();
+    return { ...draft, name: n, label: '', date: today(), rate: S.findSupply(state, n) ? P.SUPPLY_TAX : P.FOOD_TAX };
+  };
+  const hint = () => {
+    const el = $('.price-hint', $('#sheet'));
+    const c = entry();
+    if (!el) return;
+    if (!c.name || !(c.price > 0)) { el.textContent = ''; return; }
+    const r = P.compareToFloor(state.prices, c);
+    const now = P.unitPriceText(c.amount > 0 ? c : { ...c, amount: null });
+    el.textContent = !r ? `${now}（還沒有可以比的紀錄）`
+      : r.percent <= 0 ? `👍 ${now}，${r.percent < 0 ? `比底價還便宜 ${-r.percent}%` : '跟底價一樣'}`
+        : `${now}，比底價貴 ${r.percent}%（底價 ${P.unitPriceText(r.floor)}，${priceStoreLabel(r.floor.store)}）`;
+  };
+  openSheet('比價／記一筆', `
+    ${field('品名', `<input type="text" name="name" list="price-names" value="${esc(name)}" placeholder="例如：雞肉" autocomplete="off"><datalist id="price-names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`)}
+    ${field('價格（円）', '<input type="number" inputmode="numeric" min="0" name="price">')}
+    ${field('容量', `<div class="size-in"><input type="number" inputmode="decimal" min="0" step="any" name="amount" placeholder="不填＝一份"><select name="unit" aria-label="容量單位">${P.SIZE_UNITS.map((u) => `<option value="${u.id}"${u.id === draft.unit ? ' selected' : ''}>${u.label}</option>`).join('')}</select></div>`)}
+    ${field('店家', seg('store', P.PRICE_STORES, draft.store))}
+    ${field('這個價格是', seg('tax', [{ id: 'in', label: '含稅' }, { id: 'ex', label: '未稅' }], draft.tax))}
+    <p class="price-hint" role="status"></p>
+    <button type="button" class="btn btn-wide btn-primary" data-save>記到底價本</button>
+    <button type="button" class="btn btn-wide" data-price-back>← 回底價本</button>`, (e) => {
+    if (handleFormClick(e, draft, hint)) return;
+    if (e.target.closest('[data-price-back]')) return openPrices();
+    if (!e.target.closest('[data-save]')) return;
+    const c = entry();
+    if (!c.name) return alert('請輸入品名');
+    if (!(c.price > 0)) return alert('請輸入價格');
+    const r = P.addPrices(state, [c], L.newId);
+    closeSheet();
+    if (!r.added) return showToast('今天已經記過一樣的價格了');
+    commit(r.state, `已記到底價本：${c.name} ${P.unitPriceText(c.amount > 0 ? c : { ...c, amount: null })}`);
+  }, (e) => { handleFormInput(e, draft); hint(); });
 }
 
 /* ================= 動作 ================= */
@@ -711,7 +939,7 @@ function openPresetEditor(id) {
 
 function openShopEditor() {
   const draft = { name: '', qty: 1, store: 'any' };
-  const options = state.presets.map((p) => `<option value="${esc(p.name)}">`).join('');
+  const options = [...state.presets, ...state.supplies].map((p) => `<option value="${esc(p.name)}">`).join('');
   const body = `
     ${field('品名', `<input type="text" name="name" list="preset-names" autocomplete="off" placeholder="例如：雞蛋"><datalist id="preset-names">${options}</datalist>`)}
     ${field('數量', stepper('qty', draft.qty))}
@@ -729,11 +957,11 @@ function openShopEditor() {
   }, (e) => {
     handleFormInput(e, draft);
     if (e.target.name === 'name') {
-      const p = L.findPreset(state.presets, draft.name);
+      const p = L.findPreset(state.presets, draft.name) || S.findSupply(state, draft.name);
       if (p) {
         draft.store = p.store;
-        draft.qty = p.qty;
-        $('input[name="qty"]', $('#sheet')).value = p.qty;
+        draft.qty = p.qty || 1;
+        $('input[name="qty"]', $('#sheet')).value = draft.qty;
         $('#sheet').querySelectorAll('[data-seg="store"]').forEach((b) => b.classList.toggle('on', b.dataset.val === p.store));
       }
     }
@@ -743,6 +971,16 @@ function openShopEditor() {
 /* ---------- 收據 ---------- */
 
 let ocrBusy = false;
+
+// 給 Claude 的指令：照收據原樣打字，一樣商品一行，App 才抓得到價格和容量
+const CLAUDE_PROMPT = [
+  '請把這張日本超市收據（レシート）照片轉成純文字，照收據上的日文原樣打出來，不要翻譯、不要加說明。',
+  '- 第一行寫店名，第二行寫日期（例：2027/01/02）。',
+  '- 一樣商品一行：品名（有印容量就保留，例如 500g、1000ml、10個入）＋空格＋¥價格。',
+  '- 買兩個以上時，下一行照收據寫件數，例如：2コX単158',
+  '- 商品後面照收據寫：小計、外税或内税、合計，各一行。',
+  '- 條碼、卡號、電話、會員號碼、地址都不要寫。',
+].join('\n');
 
 function openReceipt(text) {
   const body = `
@@ -765,6 +1003,15 @@ function openReceipt(text) {
         <li>按「全部拷貝」</li>
         <li>回到這裡，按上面的「📋 貼上」</li>
       </ol>
+    </details>
+    <details class="paste-help">
+      <summary>請 Claude 幫忙轉成文字（最準，也抓得到容量）</summary>
+      <ol class="steps">
+        <li>按下面的按鈕複製指令</li>
+        <li>到 Claude App 貼上指令，附上收據照片</li>
+        <li>複製 Claude 的回答，回到這裡按「📋 貼上」</li>
+      </ol>
+      <button type="button" class="btn btn-wide" data-copy-prompt>📋 複製給 Claude 的指令</button>
     </details>
     <p class="note">${aiReady(loadAiConfig()) ? '🤖 已開啟 AI 認字：照片會傳給 Google Gemini 認字，失敗時改用手機認字。' : '目前用手機認字。要更準可以到 ⚙️ 設定開啟 AI 認字。'}拍照時收據攤平、光線亮一點、整張拍進去，認得比較準。長收據可以分兩次拍，文字會接在後面。認得トライアル、業務スーパー的收據；認不出來的商品會另外列出來，選它是哪個常買品項，下次就認得。</p>`;
   const draft = { receipt: text };
@@ -841,8 +1088,18 @@ function openReceipt(text) {
       }
       return;
     }
+    const copy = e.target.closest('[data-copy-prompt]');
+    if (copy) {
+      try {
+        await navigator.clipboard.writeText(CLAUDE_PROMPT);
+        copy.textContent = '✅ 已複製，到 Claude 貼上';
+      } catch {
+        alert('沒辦法複製，請再按一次。');
+      }
+      return;
+    }
     if (!e.target.closest('[data-match]')) return;
-    const r = L.parseReceipt(draft.receipt, state.presets);
+    const r = L.parseReceipt(draft.receipt, state.presets, state.supplies);
     if (!r.found.length && !r.unknown.length) return alert('沒有找到商品。\n可以確認文字有沒有出現在框框裡，或用「手動輸入」。');
     openReceiptResults(draft.receipt, r);
   }, (e) => {
@@ -868,11 +1125,27 @@ function openReceiptResults(text, { store, found, unknown }) {
     ...unknown.map((u) => {
       // 以前選過的（或很像以前選過的）自動帶入，只是先選好，按「加入冰箱」才算
       const r = L.recallReceipt(state, u.name);
-      const ok = r && (r.choice === '' || r.choice === 'new' || presetOf(r.choice));
+      const ok = r && (r.choice === '' || r.choice === 'new' || presetOf(r.choice) || L.choiceSupply(state, r.choice));
       return { kind: 'unk', init: ok ? r.choice : '', on: true, text: u.name, line: u.line, choice: ok ? r.choice : '', orig: '', qty: u.qty,
         newName: (ok && r.name) || L.receiptWord(u.name), label: L.receiptLabel(u.name), loc: null, exp: null, memo: ok ? r : null, open: false };
     }),
   ];
+  const norm = L.normalizeText(text);
+  const shopAt = { store: store || 'other', tax: P.detectTax(norm) || 'in', date: P.receiptDate(norm, t) };
+  const supplyOf = (c) => L.choiceSupply(state, c);
+  [...found, ...unknown].forEach((x, i) => Object.assign(rows[i], {
+    price: x.price || '', amount: x.size ? x.size.amount : '', unit: x.size ? x.size.unit : 'g',
+  }));
+  // 這一列要記到底價本的價格；沒有價格就是 null
+  const priceOf = (r) => (r.price > 0 ? { name: kindName(r), label: L.receiptLabel(r.text), store: shopAt.store, tax: shopAt.tax, date: shopAt.date,
+    price: Number(r.price), amount: r.amount > 0 ? Number(r.amount) : null, unit: r.unit, rate: supplyOf(r.choice) ? P.SUPPLY_TAX : P.FOOD_TAX } : null);
+  const priceSum = (r) => {
+    const p = priceOf(r);
+    if (!p) return '💰 沒抓到價格，可以按修改補上';
+    const c = P.compareToFloor(state.prices, p);
+    const vs = !c ? '' : c.percent < 0 ? '・👍 新底價' : c.percent === 0 ? '・跟底價一樣' : `・比底價貴 ${c.percent}%`;
+    return `💰 ¥${p.price}${p.amount ? `・${P.unitPriceText(p)}` : '・沒寫容量'}${vs}`;
+  };
   const active = (r) => r.on && r.choice && (r.choice !== 'new' || r.newName.trim());
   // 位置、期限：使用者改過就用改的，沒改就照種類的預設
   const base = (r) => (r.choice === 'new' ? FALLBACK : presetOf(r.choice) || FALLBACK);
@@ -887,6 +1160,8 @@ function openReceiptResults(text, { store, found, unknown }) {
   const needName = (r) => r.on && r.choice === 'new' && !r.newName.trim();
   const sumText = (r) => {
     if (needName(r)) return '⚠️ 要填名字才會加入';
+    const sup = supplyOf(r.choice);
+    if (sup) return `日用品・備用 +${r.qty}${sup.unit}`;
     const past = L.daysLeft(expOf(r), t) < 0 ? '・⚠️ 已過期' : '';
     const home = r.kind === 'found' && have.has(kindName(r)) ? '・🏠 冰箱還有' : '';
     return `${locLabel(locOf(r))}・到 ${shortDate(expOf(r))}${past}${home}`;
@@ -894,14 +1169,15 @@ function openReceiptResults(text, { store, found, unknown }) {
   // 品項名自動帶入收據上的名字；「當成新東西」名字已經是收據上的字，就不再重複帶
   const labelOf = (r) => (r.choice === 'new' && !r.labelTouched ? '' : r.label);
   const srcHidden = (r) => title(r).includes(L.receiptLabel(r.text)); // 標題已經有收據名字就不重複顯示
-  const dirty = () => rows.some((r) => r.labelTouched || r.locTouched || r.expTouched || r.choice !== r.init || !r.on);
-  const kindName = (r) => (r.choice === 'new' ? r.newName.trim() || '新東西' : (presetOf(r.choice) || {}).name || '不要');
+  const dirty = () => rows.some((r) => r.labelTouched || r.priceTouched || r.locTouched || r.expTouched || r.choice !== r.init || !r.on);
+  const kindName = (r) => (r.choice === 'new' ? r.newName.trim() || '新東西' : (presetOf(r.choice) || supplyOf(r.choice) || {}).name || '不要');
   // 選「不要」時標題顯示收據上的字（不然看起來像有個東西叫「不要」）
   const title = (r) => (r.choice ? L.itemTitle({ name: kindName(r), label: labelOf(r) }) : r.text);
-  const unitOf = (r) => esc((r.choice && r.choice !== 'new' ? (presetOf(r.choice) || {}).unit : FALLBACK.unit) || '');
+  const unitOf = (r) => esc((r.choice && r.choice !== 'new' ? (presetOf(r.choice) || supplyOf(r.choice) || {}).unit : FALLBACK.unit) || '');
   const sel = (v, c) => (v === c ? ' selected' : '');
-  const options = (c) => `<option value=""${sel('', c)}>不要（不是食物）</option><option value="new"${sel('new', c)}>＋ 當成新東西加入</option>
-    <optgroup label="是這個常買品項">${state.presets.map((p) => `<option value="${esc(p.id)}"${sel(p.id, c)}>${esc(p.name)}</option>`).join('')}</optgroup>`;
+  const options = (c) => `<option value=""${sel('', c)}>不要</option><option value="new"${sel('new', c)}>＋ 當成新東西加入</option>
+    <optgroup label="是這個常買品項">${state.presets.map((p) => `<option value="${esc(p.id)}"${sel(p.id, c)}>${esc(p.name)}</option>`).join('')}</optgroup>
+    <optgroup label="是日用品">${state.supplies.map((s) => `<option value="${L.supplyChoice(s.id)}"${sel(L.supplyChoice(s.id), c)}>${esc(s.name)}</option>`).join('')}</optgroup>`;
   const memoText = (r) => (r.memo ? `<span class="muted small memo">🧠 ${r.memo.similar ? '跟以前選過的很像' : '上次選過'}</span>` : '');
   const kindSelect = (r, i) => `<select class="unk-sel" data-rsel="${i}" aria-label="${esc(r.text)} 是什麼">${options(r.choice)}</select>`;
   const rowHtml = (r, i) => {
@@ -911,9 +1187,11 @@ function openReceiptResults(text, { store, found, unknown }) {
     const detail = `<div class="r-detail"${r.open ? '' : ' hidden'}>
         ${r.kind === 'found' ? `<label class="r-field"><span>種類</span>${kindSelect(r, i)}</label>` : ''}
         ${r.choice === 'new' ? `<label class="r-field"><span>名字</span><input type="text" class="unk-name" data-rname="${i}" value="${esc(r.newName)}" autocomplete="off"></label>` : ''}
-        <label class="r-field"><span>品項名（可以改或清掉）</span><input type="text" class="unk-name" data-rlabel="${i}" value="${esc(labelOf(r))}" placeholder="例如：明治" autocomplete="off"></label>
+        <label class="r-field"><span>一個多少錢（円）</span><input type="number" inputmode="numeric" min="0" class="unk-name" data-rprice="${i}" value="${r.price}"></label>
+        <label class="r-field"><span>容量</span><span class="size-in"><input type="number" inputmode="decimal" min="0" step="any" class="unk-name" data-ramount="${i}" value="${r.amount}"><select data-runit="${i}" aria-label="容量單位">${P.SIZE_UNITS.map((u) => `<option value="${u.id}"${sel(u.id, r.unit)}>${u.label}</option>`).join('')}</select></span></label>
+        ${supplyOf(r.choice) ? '' : `<label class="r-field"><span>品項名（可以改或清掉）</span><input type="text" class="unk-name" data-rlabel="${i}" value="${esc(labelOf(r))}" placeholder="例如：明治" autocomplete="off"></label>
         <div class="r-field"><span>放哪裡</span><div class="seg">${LOCATIONS.map((l) => `<button type="button" data-rloc="${i}" data-val="${l.id}" class="${l.id === locOf(r) ? 'on' : ''}">${l.label}</button>`).join('')}</div></div>
-        <label class="r-field"><span>期限</span><input type="date" class="unk-name" data-rexp="${i}" value="${expOf(r)}"></label>
+        <label class="r-field"><span>期限</span><input type="date" class="unk-name" data-rexp="${i}" value="${expOf(r)}"></label>`}
       </div>`;
     return `<li class="row rr${on ? '' : ' done'}" data-r="${i}">
       ${check}
@@ -921,6 +1199,7 @@ function openReceiptResults(text, { store, found, unknown }) {
         <span class="muted small r-src"${srcHidden(r) ? ' hidden' : ''}>${esc(r.text)}</span>${memoText(r)}
         ${r.kind === 'unk' ? kindSelect(r, i) : ''}
         ${on || needName(r) ? `<span class="muted small r-sum">${sumText(r)}</span>` : ''}
+        ${on ? `<span class="muted small r-price">${priceSum(r)}</span>` : ''}
         ${on || needName(r) || r.kind === 'found' ? `<button type="button" class="r-edit" data-redit="${i}" aria-expanded="${r.open}">${r.open ? '收起' : '✏️ 修改'}</button>` : ''}
         ${on || needName(r) || r.kind === 'found' ? detail : ''}
       </div>
@@ -933,13 +1212,18 @@ function openReceiptResults(text, { store, found, unknown }) {
   const remembered = rows.filter((r) => r.memo && r.memo.choice !== '').length;
   const nFound = rows.filter((r) => r.kind === 'found').length;
   const nUnk = rows.length - nFound;
-  const label = () => `加入冰箱（${rows.filter(active).length} 項）`;
+  const label = () => {
+    const on = rows.filter(active);
+    return on.length && on.every((r) => supplyOf(r.choice)) ? `加到日用品備用（${on.length} 項）` : `加入冰箱（${on.length} 項）`;
+  };
   const storeName = store ? storeLabel(store) : '';
   const list = (kind) => rows.map((r, i) => (r.kind === kind ? rowHtml(r, i) : '')).join('');
   const body = `<p class="note">${storeName ? `${esc(storeName)}的收據。` : ''}找到 ${nFound} 項常買品項。每一項都可以按「✏️ 修改」改種類、加品項名、改放哪裡和期限；不要的點左邊圓圈取消。</p>
+    ${field('哪一家（記價格用）', seg('rstore', P.PRICE_STORES, shopAt.store))}
+    ${field('收據上的商品價格', seg('rtax', [{ id: 'in', label: '含稅' }, { id: 'ex', label: '未稅' }], shopAt.tax))}
     ${nFound ? `<ul class="list">${list('found')}</ul>` : ''}
     ${nUnk ? `<h3 class="sub-head">認不出來的（${nUnk} 項）</h3>
-    <p class="note">選它是哪個常買品項，或「當成新東西」，App 會記住，下次同樣或很像的寫法就自動帶入（🧠）；不是食物的留「不要」。${remembered ? `這次自動帶入 ${remembered} 項，請看一下對不對。` : ''}</p>
+    <p class="note">選它是哪個常買品項，或「當成新東西」，App 會記住，下次同樣或很像的寫法就自動帶入（🧠）；不想記的留「不要」。${remembered ? `這次自動帶入 ${remembered} 項，請看一下對不對。` : ''}</p>
     <ul class="list">${list('unk')}</ul>` : ''}
     <button type="button" class="btn btn-wide btn-primary" data-add>${label()}</button>
     <button type="button" class="btn btn-wide" data-back>← 回上一步改文字</button>`;
@@ -960,10 +1244,19 @@ function openReceiptResults(text, { store, found, unknown }) {
     $('.r-src', li).hidden = srcHidden(r);
     const sum = $('.r-sum', li);
     if (sum) sum.textContent = sumText(r);
+    const pr = $('.r-price', li);
+    if (pr) pr.textContent = priceSum(r);
     li.classList.toggle('done', !active(r));
     $('[data-add]', sheet).textContent = label();
   };
   openSheet('收據裡的品項', body, async (e) => {
+    const sg = e.target.closest('[data-seg]');
+    if (sg) {
+      sg.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === sg));
+      shopAt[sg.dataset.seg === 'rstore' ? 'store' : 'tax'] = sg.dataset.val;
+      rows.forEach((_, i) => refresh(i));
+      return;
+    }
     const on = e.target.closest('[data-ron]');
     if (on) { const i = Number(on.dataset.ron); rows[i].on = !rows[i].on; return redraw(i); }
     const ed = e.target.closest('[data-redit]');
@@ -982,6 +1275,7 @@ function openReceiptResults(text, { store, found, unknown }) {
       const r = rows[Number(rq.dataset.rq)];
       r.qty = Math.max(1, r.qty + Number(rq.dataset.delta));
       $(`[data-rqv="${rq.dataset.rq}"]`, $('#sheet')).textContent = r.qty;
+      refresh(rq.dataset.rq);
       return;
     }
     if (e.target.closest('[data-back]')) {
@@ -990,6 +1284,7 @@ function openReceiptResults(text, { store, found, unknown }) {
     }
     if (!e.target.closest('[data-add]')) return;
     const picks = [];
+    const costs = [];
     let next = state;
     let learned = 0;
     for (const r of rows) {
@@ -999,6 +1294,7 @@ function openReceiptResults(text, { store, found, unknown }) {
         if (r.choice === 'new' && next !== before && !(r.memo && !r.memo.similar && r.memo.name === r.newName.trim())) learned++;
       }
       if (!active(r)) continue;
+      costs.push(priceOf(r));
       const extra = { qty: r.qty, label: labelOf(r), location: r.loc || undefined, expiry: r.exp || undefined };
       if (r.choice === 'new') { picks.push({ name: r.newName.trim(), ...extra }); continue; }
       picks.push({ presetId: r.choice, ...extra });
@@ -1018,8 +1314,11 @@ function openReceiptResults(text, { store, found, unknown }) {
       return alert('還沒有選任何品項');
     }
     const r = L.addFromReceipt(next, picks, t);
+    const priced = P.addPrices(r.state, costs.filter(Boolean), L.newId);
     closeSheet();
-    commit(r.state, `✅ 已從收據加入 ${r.items.length} 項${learned ? `，記住 ${learned} 個新寫法` : ''}`);
+    const parts = [r.items.length ? `冰箱 ${r.items.length} 項` : '', r.restocked.length ? `日用品 ${r.restocked.length} 項` : '',
+      priced.added ? `價格 ${priced.added} 筆` : ''].filter(Boolean).join('、');
+    commit(priced.state, `✅ 已加入${parts}${learned ? `，記住 ${learned} 個新寫法` : ''}`);
   }, (e) => {
     const el = e.target;
     const at = (k) => (el.dataset[k] !== undefined ? rows[Number(el.dataset[k])] : null);
@@ -1031,6 +1330,9 @@ function openReceiptResults(text, { store, found, unknown }) {
       if (r.kind === 'unk' && el.value) r.open = r.open || el.value === 'new';
       return redraw(Number(el.dataset.rsel));
     }
+    if ((r = at('rprice'))) { r.price = el.value; r.priceTouched = true; return refresh(el.dataset.rprice); }
+    if ((r = at('ramount'))) { r.amount = el.value; r.priceTouched = true; return refresh(el.dataset.ramount); }
+    if ((r = at('runit'))) { r.unit = el.value; r.priceTouched = true; return refresh(el.dataset.runit); }
     if ((r = at('rname'))) { r.newName = el.value; return refresh(el.dataset.rname); }
     if ((r = at('rlabel'))) { r.label = el.value; r.labelTouched = true; return refresh(el.dataset.rlabel); }
     if ((r = at('rexp'))) {
@@ -1117,7 +1419,7 @@ async function importFile(file) {
 
 /* ================= 主畫面 ================= */
 
-const VIEWS = ['fridge', 'add', 'shop'];
+const VIEWS = ['fridge', 'add', 'shop', 'supply'];
 let tabBar = null;
 
 /** 重畫畫面。animate：資料變動時，讓卡片滑到新位置、新卡片出現。fresh：剛換分頁，分段按鈕的亮塊直接放好。 */
@@ -1125,7 +1427,7 @@ function render({ animate = false, fresh = false } = {}) {
   const main = $('#main');
   const before = animate ? UI.captureLayout(main) : null;
   const zoomScroll = $('.zoom-in', main)?.scrollTop || 0;
-  main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : renderShop();
+  main.innerHTML = view === 'fridge' ? renderFridge() : view === 'add' ? renderAdd() : view === 'shop' ? renderShop() : renderSupply();
   const zin = $('.zoom-in', main);
   if (zin) zin.scrollTop = zoomScroll;
   fitScene();
@@ -1137,6 +1439,10 @@ function render({ animate = false, fresh = false } = {}) {
   const badge = $('#fridge-badge');
   badge.textContent = expiredCount || '';
   badge.hidden = !expiredCount;
+  const buyCount = S.suppliesToBuy(state, today()).length;
+  const supplyBadge = $('#supply-badge');
+  supplyBadge.textContent = buyCount || '';
+  supplyBadge.hidden = !buyCount;
 }
 
 function onMainClick(e) {
@@ -1181,6 +1487,16 @@ function onMainClick(e) {
     case 'preset-down': return commit(L.movePreset(state, id, 1));
     case 'preset-edit': return openPresetEditor(id);
     case 'preset-new': return openPresetEditor(null);
+    case 'prices': return openPrices();
+    case 'supply-start': return openSupplyStart(id);
+    case 'supply-open': return commit(S.openSupply(state, id, today()), `今天開封：${state.supplies.find((s) => s.id === id).name}`);
+    case 'supply-done': return supplyDone(id);
+    case 'supply-edit': return openSupplyEditor(id);
+    case 'supply-new': return openSupplyEditor(null);
+    case 'supply-buy': {
+      const s = state.supplies.find((x) => x.id === id);
+      return commit(L.addShopping(state, { name: s.name, qty: 1, store: s.store }), `已加入購物清單：${s.name}`);
+    }
     case 'shop-new': return openShopEditor();
     case 'del-shop': {
       const s = state.shopping.find((x) => x.id === id);
@@ -1189,7 +1505,8 @@ function onMainClick(e) {
     }
     case 'buy': {
       const r = L.buyShopping(state, id, today());
-      if (r.item) commit(r.state, `已移入冰箱：${r.item.name}，期限 ${shortDate(r.item.expiry)}`, { label: '修改', fn: () => openItemEditor(r.item.id) });
+      if (r.supply) commit(r.state, `已買：${r.supply.name}，備用 +${state.shopping.find((x) => x.id === id).qty}`);
+      else if (r.item) commit(r.state, `已移入冰箱：${r.item.name}，期限 ${shortDate(r.item.expiry)}`, { label: '修改', fn: () => openItemEditor(r.item.id) });
       return;
     }
     case 'clear-bought': return commit(L.clearBought(state), '已清除已買的項目');
@@ -1225,7 +1542,8 @@ function init() {
   // 隔天再打開時，重新算剩幾天
   document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
   // 第一次打開，或剛自動補上新的預設食材：馬上存起來（不然每次打開都要重補）
-  if (!localStorage.getItem('fridge-manager-v1') || L.storedPresetsVersion(localStorage.getItem('fridge-manager-v1')) !== state.presetsVersion) saveState(state);
+  const raw = localStorage.getItem('fridge-manager-v1');
+  if (!raw || !raw.includes('"supplies":') || L.storedPresetsVersion(raw) !== state.presetsVersion) saveState(state);
   askPersist();
   render();
   if ('serviceWorker' in navigator) {

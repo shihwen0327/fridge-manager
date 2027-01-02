@@ -4,8 +4,10 @@
 import { addDays, daysBetween, isValidDate } from './date.js';
 import {
   DEFAULT_PRESETS, DEFAULT_KEYWORDS, READINGS, FALLBACK, MEAT_CATEGORY, FREEZE_DAYS, THAW_DAYS, SOON_DAYS,
-  LOCATIONS, STORES, CATEGORIES,
+  LOCATIONS, STORES, CATEGORIES, DEFAULT_SUPPLIES,
 } from './defaults.js';
+import { defaultSupplies, okSupplies, findSupply, restockSupply, saveSupply } from './supplies.js';
+import { linePrice, qtyLinePrice, onePrice, parseSize, okPrices } from './prices.js';
 
 export const DATA_VERSION = 1;
 // 預設常買品項的版本：加了新的預設食材就加 1，舊資料打開時會自動補一次
@@ -25,6 +27,8 @@ export function initialState(makeId = newId) {
     lastBackup: null,
     presetsVersion: PRESETS_VERSION,
     receiptMemory: {},
+    supplies: defaultSupplies(makeId),
+    prices: [],
   };
 }
 
@@ -34,11 +38,15 @@ export function storedPresetsVersion(raw) {
 }
 
 /**
- * 舊資料補上新版的預設食材（只補一次）：已經有同名的不重複、不改；
- * 補過之後自己刪掉的也不會再跑回來。不用補就回傳原本那份資料。
+ * 舊資料補上新版的東西（只補一次）：日用品清單、底價本，還有預設食材。
+ * 預設食材已經有同名的不重複、不改；補過之後自己刪掉的也不會再跑回來。不用補就回傳原本那份資料。
  */
-export function upgradeState(state, makeId = newId) {
-  if (!state || (state.presetsVersion || 1) >= PRESETS_VERSION) return state;
+export function upgradeState(old, makeId = newId) {
+  if (!old) return old;
+  let state = old;
+  if (!Array.isArray(state.supplies)) state = { ...state, supplies: defaultSupplies(makeId) };
+  if (!Array.isArray(state.prices)) state = { ...state, prices: [] };
+  if ((state.presetsVersion || 1) >= PRESETS_VERSION) return state;
   const have = new Set(state.presets.map((p) => p.name));
   const added = DEFAULT_PRESETS.slice(15).filter((p) => !have.has(p.name)).map((p) => ({ id: makeId(), ...p }));
   return { ...state, presets: [...state.presets, ...added], presetsVersion: PRESETS_VERSION };
@@ -157,10 +165,15 @@ export function clearBought(state) {
   return { ...state, shopping: unboughtShopping(state.shopping) };
 }
 
-/** 勾「已買」：標成已買，並移入冰箱（期限照常買品項，沒有的話冷藏 5 天）。 */
+/** 勾「已買」：標成已買，並移入冰箱（期限照常買品項，沒有的話冷藏 5 天）。日用品不進冰箱，改成備用加 1。 */
 export function buyShopping(state, id, today, makeId = newId) {
   const s = state.shopping.find((x) => x.id === id);
   if (!s || s.bought) return { state, item: null };
+  const supply = findPreset(state.presets, s.name) ? null : findSupply(state, s.name);
+  if (supply) {
+    const marked = { ...state, shopping: state.shopping.map((x) => (x.id === id ? { ...x, bought: true } : x)) };
+    return { state: restockSupply(marked, supply.id, s.qty), item: null, supply };
+  }
   const p = findPreset(state.presets, s.name) || { ...FALLBACK, name: s.name };
   const item = itemFromPreset({ ...p, qty: s.qty }, today, makeId);
   const next = {
@@ -320,6 +333,7 @@ export function presetKeywords(p) {
  * 讀收據文字。每一行商品只對應一個常買品項（叫法最長、最具體的那個）；
  * 下一行如果是件數（2コX単158、@198 X 2），就改用那個件數。
  * 回傳 { store, found: [{ presetId, name, qty, lines }], unknown: [{ name, qty, line }] }，依收據上出現的順序。
+ * 日用品也一起比對（presetId 是 's:' 加上日用品 id）。每筆另外帶 price（一個多少錢，看不出來是 null）和 size（容量）。
  */
 /**
  * 整理收據的行：拿掉商品條碼（JAN）行；有部門代碼的收據（業務スーパー），
@@ -351,22 +365,52 @@ function receiptLines(text) {
   return { lines: out, coded };
 }
 
-export function parseReceipt(text, presets) {
-  const keys = presets.map((p) => ({ p, words: presetKeywords(p) }));
+export const supplyChoice = (id) => `s:${id}`;
+/** 收據的選擇如果是日用品（'s:…'），回傳那樣日用品，不是就 null。 */
+export function choiceSupply(state, choice) {
+  return (state.supplies || []).find((s) => supplyChoice(s.id) === choice) || null;
+}
+
+export function parseReceipt(text, presets, supplies = []) {
+  const keys = [
+    ...presets.map((p) => ({ p, words: presetKeywords(p) })),
+    ...supplies.map((s) => ({ p: { id: supplyChoice(s.id), name: s.name, qty: 1 }, words: presetKeywords(s) })),
+  ];
   const found = []; // 每一行商品各自一筆（同種類也分開，讓使用者各自改）
   const unknown = [];
   let last = null; // 上一個商品：件數行要算在它身上
+  let wait = null; // 還沒看到價格的商品（價格可能在下一行）
   const { lines, coded } = receiptLines(text);
-  for (const line of lines) {
+  const priceOnly = (l) => l !== undefined && PRICE_ONLY.test(normalizeText(l)) && !qtyLine(normalizeText(l));
+  // 品名行沒有價格時先等下一行；連續兩個都沒有，代表價格被拆成另一欄，對不起來就不猜
+  const addPrice = (item, norm, n, per) => {
+    item.size = parseSize(item.text || item.name);
+    item.total = linePrice(norm);
+    item.price = onePrice(item.total, n);
+    wait = item.total ? null : { item, sure: wait === null, n };
+    last = { setQty: (k, printed) => {
+      item.qty = k * per;
+      item.price = onePrice(item.total, k, printed);
+    } };
+  };
+  for (const [at, line] of lines.entries()) {
     const norm = normalizeText(line);
     const q = qtyLine(norm);
     if (q) {
-      if (last) last.setQty(q);
+      if (last) last.setQty(q, qtyLinePrice(norm));
       last = null;
+      wait = null;
       continue;
     }
-    if (PRICE_ONLY.test(norm)) continue;
-    if (NOT_ITEM.test(norm)) { last = null; continue; }
+    if (PRICE_ONLY.test(norm)) {
+      if (wait && wait.sure && !priceOnly(lines[at + 1]) && !/[-−]/.test(norm)) {
+        wait.item.total = linePrice(` ${norm.replace(/[()]/g, '')}`);
+        wait.item.price = onePrice(wait.item.total, wait.n);
+        wait = null;
+      }
+      continue;
+    }
+    if (NOT_ITEM.test(norm)) { last = null; wait = null; continue; }
     let best = null;
     const flat = norm.replace(/\s+/g, ''); // 比對時不管空格（AI／原況文字有時多空格、有時沒有）
     for (const { p, words } of keys) {
@@ -379,7 +423,7 @@ export function parseReceipt(text, presets) {
       const per = Number(best.p.qty) || 1;
       const hit = { presetId: best.p.id, name: best.p.name, qty: n * per, lines: [line], text: cleanName(line) };
       found.push(hit);
-      last = { setQty: (k) => { hit.qty = k * per; } };
+      addPrice(hit, norm, n, per);
       continue;
     }
     // 有部門代碼的收據，商品一定有代碼：沒有代碼的行（店名、公司名）不列出來
@@ -388,8 +432,9 @@ export function parseReceipt(text, presets) {
     if ((name.match(LETTERS) || []).length < 2) { last = null; continue; }
     const u = { name, qty: n, line };
     unknown.push(u);
-    last = { setQty: (k) => { u.qty = k; } };
+    addPrice(u, norm, n, 1);
   }
+  for (const x of [...found, ...unknown]) delete x.total;
   return { store: detectStore(text), found, unknown };
 }
 
@@ -402,7 +447,8 @@ export function matchReceipt(text, presets) {
 export function learnKeyword(state, presetId, word) {
   const w = receiptWord(word);
   if ((w.match(LETTERS) || []).length < 2) return state;
-  const p = state.presets.find((x) => x.id === presetId);
+  const supply = choiceSupply(state, presetId);
+  const p = supply || state.presets.find((x) => x.id === presetId);
   if (!p) return state;
   const same = (k) => normalizeText(k).replace(/\s+/g, '') === normalizeText(w).replace(/\s+/g, '');
   // 以前學錯到別的品項：那邊的這個寫法拿掉，不然會一直被認成舊的
@@ -412,6 +458,10 @@ export function learnKeyword(state, presetId, word) {
       next = savePreset(next, { ...o, keywords: o.keywords.filter((k) => !same(k)) });
     }
   }
+  for (const o of state.supplies || []) {
+    if (o.id !== p.id && o.keywords.some(same)) next = saveSupply(next, { ...o, keywords: o.keywords.filter((k) => !same(k)) });
+  }
+  if (supply) return p.keywords.some(same) ? next : saveSupply(next, { ...p, keywords: [...p.keywords, w] });
   const list = Array.isArray(p.keywords) ? p.keywords : [...(DEFAULT_KEYWORDS[p.name] || [])];
   if (list.some(same)) {
     return Array.isArray(p.keywords) ? next : savePreset(next, { ...p, keywords: list });
@@ -469,6 +519,13 @@ export function recallReceipt(state, name) {
       if (!builtIn.has(k)) consider(k, p.id);
     }
   }
+  for (const s of state.supplies || []) {
+    const builtIn = new Set((DEFAULT_SUPPLIES.find((d) => d.name === s.name)?.keywords || []).map(memoryKey));
+    for (const w of s.keywords) {
+      const k = memoryKey(w);
+      if (!builtIn.has(k)) consider(k, supplyChoice(s.id));
+    }
+  }
   return best ? { choice: best.choice, name: best.name, similar: true } : null;
 }
 
@@ -498,11 +555,20 @@ export function rememberReceipt(state, name, choice, newName = '', suggested = f
 /**
  * 把勾選的收據品項一次入庫；購物清單上同名還沒買的，一起標成已買。
  * picks：{ presetId, qty } 是常買品項；{ name, qty } 是不在常買品項的東西（冷藏 5 天）。
+ * presetId 是日用品（'s:…'）時不進冰箱，備用加 qty。
  * 每個 pick 各自一筆（同種類也不合併）；可以另外帶 label（品項名）、location、expiry 蓋掉預設。
  */
 export function addFromReceipt(state, picks, today, makeId = newId) {
   const items = [];
+  const restocked = [];
+  let base = state;
   for (const { presetId, name, qty, label, location, expiry } of picks) {
+    const supply = choiceSupply(state, presetId);
+    if (supply) {
+      base = restockSupply(base, supply.id, qty);
+      restocked.push(supply);
+      continue;
+    }
     const p = presetId
       ? state.presets.find((x) => x.id === presetId)
       : (name && String(name).trim() ? (findPreset(state.presets, String(name)) || { ...FALLBACK, name: String(name).trim() }) : null);
@@ -514,11 +580,12 @@ export function addFromReceipt(state, picks, today, makeId = newId) {
     if (tag) item.label = tag;
     items.push(item);
   }
-  const names = new Set(items.map((i) => i.name));
+  const names = new Set([...items, ...restocked].map((i) => i.name));
   return {
     items,
+    restocked,
     state: {
-      ...state,
+      ...base,
       inventory: [...state.inventory, ...items],
       shopping: state.shopping.map((s) => (!s.bought && names.has(s.name) ? { ...s, bought: true } : s)),
     },
@@ -564,6 +631,8 @@ export function parseBackup(obj) {
       lastBackup: obj.lastBackup || null,
       presetsVersion: obj.presetsVersion,
       receiptMemory: okMemory(obj.receiptMemory),
+      supplies: okSupplies(obj.supplies, newId) || undefined, // 舊備份沒有這一項，由 upgradeState 補上預設
+      prices: okPrices(obj.prices, newId),
     }),
   };
 }

@@ -1,7 +1,8 @@
 // 離線功能：先用手機裡存好的檔案馬上打開，同時在背景抓新版，下次打開就是新版。
 // 修改這裡的檔案清單或程式時，記得把 CACHE 的版本號加 1。
 
-const CACHE = 'fridge-manager-v25';
+const PREFIX = 'fridge-manager-v';
+const CACHE = `${PREFIX}26`;
 // 認字程式（拍收據用）另外存：第一次用才下載，App 更新也不刪（檔案路徑有版本號，內容不會變）
 const OCR_CACHE = 'fridge-ocr-v1';
 const OCR_PATH = '/vendor/';
@@ -12,6 +13,8 @@ const FILES = [
   './js/app.js',
   './js/logic.js',
   './js/dinner.js',
+  './js/supplies.js',
+  './js/prices.js',
   './js/recipes.js',
   './js/date.js',
   './js/defaults.js',
@@ -41,9 +44,10 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
+  // 同一個網址底下還有別的 App：只刪冰箱管家自己的舊版，不能動別人的離線資料
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== OCR_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
