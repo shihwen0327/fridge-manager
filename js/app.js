@@ -29,6 +29,13 @@ let fridgeMode = MODES.includes(localStorage.getItem(MODE_KEY)) ? localStorage.g
 let zoomZone = null; // 目前打開（拉近）的地方：fridge／freezer／room，或 null
 const ZONE_MODE = { fridge: 'scene', freezer: 'scene', room: 'cabinet' };
 const ZONE_NAME = { fridge: '冷藏室', freezer: '冷凍庫', room: '儲物櫃（常溫）' };
+// 日用品單向上傳到 Google 試算表，給早上 7 點的提醒信用（js/sync.js、js/mirror.js 是一般 script，掛在全域）
+const mirror = window.Mirror.create({
+  key: 'fridge-manager-mirror',
+  ...S.SHEET,
+  rows: () => S.toRows(state),
+  used: () => state.supplies.some(S.isTracked),
+});
 let editingPresets = false;
 let swError = null;
 
@@ -53,6 +60,7 @@ function commit(next, message, extra) {
   undoSnapshot = state;
   state = next;
   saveState(state);
+  mirror.push();
   render({ animate: true });
   if (message) showToast(message, extra);
 }
@@ -103,6 +111,7 @@ function undo() {
   state = undoSnapshot;
   undoSnapshot = null;
   saveState(state);
+  mirror.push();
   render({ animate: true });
   showToast('已復原');
 }
@@ -1363,8 +1372,11 @@ function openSettings() {
     </div>
     <p class="note" data-ai-status>${aiReady(ai) ? '✅ 已設定' : '還沒設定（目前用手機認字）'}</p>
     <hr>
+    <h3 class="sub-head">✉️ 每天早上的提醒信（選用）</h3>
+    <div id="mirror"></div>
+    <hr>
     <p>離線功能：<b id="offline-status">檢查中…</b></p>
-    <p class="note">資料只存在這支手機裡。請固定從主畫面的圖示打開；主畫面 App 和 Safari 的資料是分開的。</p>`;
+    <p class="note">資料存在這支手機裡。請固定從主畫面的圖示打開；主畫面 App 和 Safari 的資料是分開的。</p>`;
   openSheet('設定與備份', body, async (e) => {
     if (e.target.closest('[data-export]')) {
       const done = await exportBackup(state, today());
@@ -1398,6 +1410,7 @@ function openSettings() {
       }
     }
   });
+  mirror.mount($('#mirror'), { note: 'note', main: 'btn btn-wide btn-primary', btn: 'btn btn-wide' });
   offlineStatus().then((t) => { const el = $('#offline-status'); if (el) el.textContent = t; })
     .catch((err) => { const el = $('#offline-status'); if (el) el.textContent = `❌ ${err.message}`; });
 }
@@ -1540,12 +1553,13 @@ function init() {
     if (file) importFile(file);
   });
   // 隔天再打開時，重新算剩幾天
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); mirror.push(); } });
   // 第一次打開，或剛自動補上新的預設食材：馬上存起來（不然每次打開都要重補）
   const raw = localStorage.getItem('fridge-manager-v1');
   if (!raw || !raw.includes('"supplies":') || L.storedPresetsVersion(raw) !== state.presetsVersion) saveState(state);
   askPersist();
   render();
+  mirror.push();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch((e) => {
       swError = e.message || String(e);

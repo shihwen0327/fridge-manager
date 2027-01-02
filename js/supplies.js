@@ -116,3 +116,24 @@ export function suppliesToBuy(state, today) {
   const listed = new Set(state.shopping.filter((x) => !x.bought).map((x) => x.name));
   return state.supplies.filter((s) => supplyStatus(s, today).low && !listed.has(s.name));
 }
+
+/* ---- 上傳到試算表的「日用品」分頁 ---- */
+
+// 提醒信（deadlines 的 Code.gs supplyNotices_）靠這些欄名，改名要兩邊一起改
+export const SHEET = { table: '日用品', cols: ['品名', '狀態', '開始提醒日', '預估用完日', '備用', '哪裡買'] };
+
+/** 只送已經開始記的。日期都是固定的，所以沒開 App 的日子，提醒信也算得出來。 */
+export function toRows(state) {
+  return state.supplies.filter(isTracked).map((s) => {
+    const { endsOn } = supplyStatus(s, '2000-01-01'); // 預估用完日和今天是哪天無關
+    return {
+      id: s.id,
+      品名: s.name,
+      狀態: s.openedOn ? '使用中' : s.out && !s.spare ? '要買' : '備用',
+      開始提醒日: endsOn ? addDays(endsOn, -SUPPLY_LOW_DAYS) : '',
+      預估用完日: endsOn || '',
+      備用: s.spare,
+      哪裡買: STORES.find((x) => x.id === s.store)?.label || '都可以',
+    };
+  });
+}

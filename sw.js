@@ -2,7 +2,7 @@
 // 修改這裡的檔案清單或程式時，記得把 CACHE 的版本號加 1。
 
 const PREFIX = 'fridge-manager-v';
-const CACHE = `${PREFIX}26`;
+const CACHE = `${PREFIX}27`;
 // 認字程式（拍收據用）另外存：第一次用才下載，App 更新也不刪（檔案路徑有版本號，內容不會變）
 const OCR_CACHE = 'fridge-ocr-v1';
 const OCR_PATH = '/vendor/';
@@ -14,6 +14,8 @@ const FILES = [
   './js/logic.js',
   './js/dinner.js',
   './js/supplies.js',
+  './js/sync.js',
+  './js/mirror.js',
   './js/prices.js',
   './js/recipes.js',
   './js/date.js',
