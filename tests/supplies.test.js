@@ -121,3 +121,20 @@ test('每樣預設日用品都有自己的圖，名字不跟常買品項重複',
   assert.equal(new Set([...arts, foodArt('別的', SUPPLY_CATEGORY)]).size, s.supplies.length + 1);
   assert.ok(!s.supplies.some((x) => DEFAULT_PRESETS.some((p) => p.name === x.name)));
 });
+
+test('上傳到試算表的列：只送在記的，日期和狀態正確', () => {
+  const mk = (o, id) => S.makeSupply({ name: id, ...o }, id);
+  const rows = S.toRows({ supplies: [
+    mk({ days: 30, openedOn: '2027-01-02', spare: 1, store: 'trial' }, 'a'), mk({ out: true }, 'b'), mk({ spare: 2 }, 'c'), mk({}, 'd'),
+  ] });
+  assert.deepEqual(rows, [
+    { id: 'a', 品名: 'a', 狀態: '使用中', 開始提醒日: '2027-01-25', 預估用完日: '2027-02-01', 備用: 1, 哪裡買: 'トライアル' },
+    { id: 'b', 品名: 'b', 狀態: '要買', 開始提醒日: '', 預估用完日: '', 備用: 0, 哪裡買: '都可以' },
+    { id: 'c', 品名: 'c', 狀態: '備用', 開始提醒日: '', 預估用完日: '', 備用: 2, 哪裡買: '都可以' },
+  ]);
+  assert.deepEqual(Object.keys(rows[0]).slice(1), S.SHEET.cols);
+  // 開始提醒日就是 App 開始標「該買」的那天
+  const a = mk({ days: 30, openedOn: '2027-01-02' }, 'a');
+  assert.equal(S.supplyStatus(a, '2027-01-24').low, false);
+  assert.equal(S.supplyStatus(a, '2027-01-25').low, true);
+});
