@@ -260,17 +260,18 @@ main {
 .tabs {
   position: fixed; z-index: 10; left: 50%; transform: translateX(-50%);
   bottom: var(--tabs-bottom);
-  width: calc(86px * 3 + 8px); max-width: calc(100% - 42px); height: var(--tabs-h);
+  --tab-w: min(86px, calc((100vw - 50px) / 4)); /* 四格：窄螢幕每格跟著縮 */
+  width: calc(var(--tab-w) * 4 + 8px); height: var(--tabs-h);
   display: flex; align-items: center; padding: 0 4px; border-radius: var(--r-ctl);
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 .tab-lens {
-  position: absolute; left: 0; top: 50%; width: 94px; height: 54px; margin-top: -27px; border-radius: 27px;
+  position: absolute; left: 0; top: 50%; width: calc(var(--tab-w) + 8px); height: 54px; margin-top: -27px; border-radius: 27px;
   background: var(--lens); pointer-events: none; z-index: 0;
   transition: transform var(--dur-s) var(--ease);
 }
 .tab {
-  position: relative; z-index: 1; flex: 0 0 86px; height: 54px; border: none; border-radius: 27px; background: transparent;
+  position: relative; z-index: 1; flex: 0 0 var(--tab-w); height: 54px; border: none; border-radius: 27px; background: transparent;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0;
   font-size: 11px; font-weight: 600; color: var(--text);
 }
@@ -560,3 +561,32 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .dinner-btns .btn { flex: 1; padding: 0 12px; font-size: 16px; }
 .dinner-more { display: flex; align-items: center; gap: 4px; margin: 8px 0 -8px; font-size: 13px; color: var(--muted); }
 .dinner-more a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--tint); font-size: 15px; font-weight: 600; text-decoration: none; }
+
+/* 日用品 */
+.supply { padding: 14px; }
+.supply-main { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: none; background: none; padding: 0; --press: .02; }
+.supply-main .card-days { overflow-wrap: anywhere; }
+.supply-bar { display: block; height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; margin: 12px 0 0; }
+.supply-bar i { display: block; height: 100%; border-radius: 3px; background: var(--green); }
+.supply.soon .supply-bar i { background: var(--orange-dot); }
+.supply .card-btns { margin-top: 12px; }
+.supply .card-btns .btn { padding: 0 8px; font-size: 16px; }
+.start-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.start-grid .btn { background: var(--card); }
+.history { list-style: none; margin: 0; padding: 0 6px; font-size: 15px; }
+.history li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; border-bottom: 0.5px solid var(--line); }
+
+/* 底價本 */
+.badge.price { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--text); white-space: normal; }
+@media (prefers-color-scheme: dark) { .price-card { background: var(--fill); } } /* 深色面板跟卡片同色，改用淡灰才分得出來 */
+.price-card { display: block; width: 100%; text-align: left; border: none; padding: 14px 16px; --press: .02; }
+.price-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.price-head b { font-size: 18px; font-weight: 600; }
+.price-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 15px; padding: 3px 0; }
+.price-line .muted { font-size: 13px; }
+.price-line b { font-weight: 600; white-space: nowrap; }
+.price-hint { min-height: 24px; margin: 10px 6px 0; font-weight: 600; font-size: 15px; }
+.row.rr .size-in { grid-template-columns: minmax(0, 1fr) 72px; gap: 6px; }
+.row.rr .r-price { white-space: normal; }
+.size-in { display: grid;  grid-template-columns: minmax(0, 1fr) 104px; gap: 8px; }
+.row.rr .size-in select { min-height: 40px; margin-top: 8px; font-size: 15px; padding: 0 10px; border-radius: 12px; background: var(--fill); }

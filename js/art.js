@@ -1,6 +1,8 @@
 // 食材的 Q 版二次元圖（自己畫的 SVG，免費、沒有版權問題、可以離線）。
 // 常買品項各有一張；自己新增的食材先看名字裡有沒有包含常買品項的名字，再用分類的圖。
 
+import { SUPPLY_CATEGORY } from './defaults.js';
+
 const O = '#4a3428'; // 描邊顏色（深咖啡，比純黑柔和）
 
 /** 臉：大眼睛＋亮點＋腮紅＋小嘴巴。cx、cy 是兩眼中間，s 是大小。 */
@@ -159,6 +161,24 @@ const CATEGORY = {
     + `<rect x="18" y="30" width="28" height="12" fill="#ffe2a3"/>`) + face(32, 36, 0.8),
 };
 
+// 日用品（分類是「日用品」時才用，不會跟食材的名字搞混）
+const SUPPLY = {
+  洗髮乳: () => line(`<path d="M30 8h12v5h-8v6h-4z" fill="#fff"/><rect x="25" y="17" width="14" height="6" rx="2" fill="#fff"/><rect x="16" y="23" width="32" height="34" rx="8" fill="#b9a2f0"/>`) + face(32, 39, 0.9),
+  潤髮乳: () => line(`<path d="M30 8h12v5h-8v6h-4z" fill="#fff"/><rect x="25" y="17" width="14" height="6" rx="2" fill="#fff"/><rect x="16" y="23" width="32" height="34" rx="8" fill="#ffb3cf"/>`) + face(32, 39, 0.9),
+  沐浴乳: () => line(`<path d="M30 8h12v5h-8v6h-4z" fill="#fff"/><rect x="25" y="17" width="14" height="6" rx="2" fill="#fff"/><rect x="14" y="23" width="36" height="34" rx="14" fill="#8fd6c1"/>`) + face(32, 39, 0.9),
+  洗手乳: () => line(`<path d="M28 12h14v5h-9v5h-5z" fill="#fff"/><path d="M18 30q0-8 14-8t14 8v20q0 7-7 7h-14q-7 0-7-7z" fill="#ffd879"/>`) + face(32, 40, 0.9),
+  牙膏: () => line(`<path d="M25 8h14v9h-14z" fill="#fff"/><path d="M22 17h20l5 39h-30z" fill="#7fc4f2"/><path d="M17 51h30" fill="none" stroke="#fff" stroke-width="3"/>`) + face(32, 34, 0.8),
+  洗衣精: () => line(`<path d="M18 10h16v9h-16z" fill="#ffcf5a"/><path d="M14 19h24q14 4 14 18v14q0 6-6 6h-32q-4 0-4-4v-28q0-6 4-6z" fill="#6aa9ff"/><path d="M40 28q6 3 5 12h-6z" fill="#fff"/>`) + face(25, 40, 0.9),
+  洗碗精: () => line(`<path d="M28 7h8v9h-8z" fill="#fff"/><path d="M24 16h16q8 10 8 20v15q0 6-6 6h-20q-6 0-6-6v-15q0-10 8-20z" fill="#9bdc6b"/>`) + face(32, 39, 0.9),
+  海綿: () => line(`<rect x="8" y="20" width="48" height="28" rx="6" fill="#ffd95c"/><path d="M8 24q0-4 6-4h36q6 0 6 4v5h-48z" fill="#5fbf7a"/>`) + face(32, 38, 0.8),
+  衛生紙: () => line(`<path d="M42 24h12v32l-4-3l-4 3l-4-3z" fill="#fff"/><path d="M12 22v26q0 8 18 8t18-8v-26z" fill="#fff"/><ellipse cx="30" cy="22" rx="18" ry="9" fill="#f4efe6"/><ellipse cx="30" cy="22" rx="6" ry="3" fill="#c9a27a"/>`) + face(30, 41, 0.9),
+  面紙: () => line(`<path d="M22 28q0-16 8-18q3 6 10 2q4 6 2 16z" fill="#fff"/><rect x="8" y="26" width="48" height="28" rx="5" fill="#9fd0f5"/>`) + face(32, 39, 0.9),
+  廚房紙巾: () => line(`<path d="M44 14h9v38h-9z" fill="#fff"/><path d="M14 14v36q0 6 15 6t15-6v-36z" fill="#fffdf3"/><ellipse cx="29" cy="14" rx="15" ry="6" fill="#f4efe6"/><ellipse cx="29" cy="14" rx="5" ry="2" fill="#c9a27a"/><path d="M15 48q14 6 28 0" fill="none" stroke="#ff9a8a"/>`) + face(29, 33, 0.9),
+  保鮮膜: () => line(`<rect x="6" y="26" width="52" height="24" rx="4" fill="#ff9a6b"/><path d="M8 26l5-9h38l5 9z" fill="#dff1fb"/><path d="M10 46h44" fill="none" stroke="#fff" stroke-dasharray="3 4"/>`) + face(32, 35, 0.8),
+  垃圾袋: () => line(`<path d="M24 20l-6-10q7 2 14 0q7 2 14 0l-6 10z" fill="#9aa7b4"/><path d="M24 20h16q14 10 14 24q0 13-12 13h-20q-12 0-12-13q0-14 14-24z" fill="#b5c1cc"/>`) + face(32, 39, 0.9),
+  其他: () => line(`<path d="M22 20q0-10 10-10t10 10" fill="none" stroke-width="3"/><path d="M10 20h44l-4 36h-36z" fill="#ffc9a8"/>`) + face(32, 37, 0.9),
+};
+
 const NAMES = Object.keys(DRAW).sort((a, b) => b.length - a.length); // 長的名字先比（「冷凍肉」比「肉」優先）
 
 /** 這個食材用哪一張圖（回傳圖的名字）。 */
@@ -174,7 +194,7 @@ export function artKey(name, category) {
 /** 食材的 Q 版圖（SVG 字串）。 */
 export function foodArt(name, category, cls = 'art') {
   const key = artKey(name, category);
-  const draw = key.startsWith('分類:') ? CATEGORY[key.slice(3)] : DRAW[key];
+  const draw = category === SUPPLY_CATEGORY ? SUPPLY[String(name).trim()] || SUPPLY.其他 : key.startsWith('分類:') ? CATEGORY[key.slice(3)] : DRAW[key];
   return `<svg class="${cls}" viewBox="0 0 64 64" aria-hidden="true" focusable="false">${draw()}</svg>`;
 }
 

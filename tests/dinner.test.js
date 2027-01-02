@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import * as L from '../js/logic.js';
 import * as D from '../js/dinner.js';
 import { RECIPES } from '../js/recipes.js';
@@ -163,5 +163,5 @@ test('缺的加入購物清單：帶入店家、不重複，庫存不變', () =>
 
 test('離線：js 資料夾裡的程式都有放進離線清單', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  for (const f of ['dinner', 'recipes']) assert.ok(sw.includes(`./js/${f}.js`), f);
+  for (const f of readdirSync(new URL('../js/', import.meta.url))) assert.ok(sw.includes(`./js/${f}'`), f);
 });

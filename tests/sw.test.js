@@ -92,6 +92,7 @@ function makeEnv() {
   }
 
   return {
+    caches,
     setOnline: (v) => { online = v; },
     async install({ bump = false } = {}) {
       // 模擬舊版：把現在的 App 快取改名成舊版本，新版 activate 時會被刪掉
@@ -150,6 +151,16 @@ test('認字程式：第一次用時下載並存起來，之後沒網路也能�
   await env.install({ bump: true });
   env.setOnline(false);
   assert.equal(await env.open(f, 'cors'), 'file:vendor/tesseract-7.0.0/jpn.traineddata.gz');
+});
+
+test('更新時只刪自己的舊快取，同一個網域其他 App 的離線資料要留著', async () => {
+  const env = makeEnv();
+  await env.caches.open('fridge-manager-v1');
+  await env.caches.open('kakeibo-v3');
+  await env.install();
+  const keys = await env.caches.keys();
+  assert.ok(keys.includes('kakeibo-v3'));
+  assert.ok(!keys.includes('fridge-manager-v1'));
 });
 
 test('認字程式不在安裝時下載（平常打開 App 不會變慢）', async () => {
